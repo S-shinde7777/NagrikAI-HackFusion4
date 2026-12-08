@@ -1,0 +1,195 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: Inter, Arial, sans-serif;
+  background: #080d18;
+  color: #f4f7fb;
+}
+
+.app {
+  min-height: 100vh;
+  background:
+    radial-gradient(
+      circle at 75% 20%,
+      rgba(0, 190, 255, 0.10),
+      transparent 35%
+    ),
+    #080d18;
+}
+
+.navbar {
+  height: 82px;
+  padding: 0 8%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.5px;
+}
+
+.brand-logo {
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: #13c8e8;
+  color: #07111b;
+  font-size: 22px;
+  font-weight: 800;
+}
+
+.project-label {
+  font-size: 11px;
+  letter-spacing: 2px;
+  color: #7f91a9;
+}
+
+.hero {
+  width: min(760px, 84%);
+  margin: 0 auto;
+  padding: 110px 0 50px;
+}
+
+.hero-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: #13c8e8;
+  font-size: 11px;
+  letter-spacing: 2px;
+  font-weight: 700;
+}
+
+.tag-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #13c8e8;
+  box-shadow: 0 0 12px #13c8e8;
+}
+
+h1 {
+  margin: 28px 0 20px;
+  font-size: clamp(48px, 8vw, 86px);
+  line-height: 1.04;
+  letter-spacing: -4px;
+}
+
+h1 span {
+  color: #13c8e8;
+}
+
+.hero-description {
+  max-width: 520px;
+  color: #9aa9bd;
+  font-size: 17px;
+  line-height: 1.8;
+}
+
+.status-card {
+  margin-top: 48px;
+  padding: 24px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.status-label {
+  display: block;
+  margin-bottom: 12px;
+  color: #7f91a9;
+  font-size: 10px;
+  letter-spacing: 2px;
+}
+
+.status-info strong {
+  font-size: 20px;
+}
+
+.status-info p {
+  margin: 8px 0 0;
+  color: #8495aa;
+  font-size: 13px;
+}
+
+.status-indicator {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.status-indicator span {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #8495aa;
+}
+
+.status-indicator.online span {
+  background: #35e6a1;
+  box-shadow: 0 0 15px #35e6a1;
+}
+
+.status-indicator.offline span {
+  background: #ff5b6e;
+  box-shadow: 0 0 15px #ff5b6e;
+}
+
+.hero-footer {
+  margin-top: 65px;
+  display: flex;
+  justify-content: space-between;
+  color: #526176;
+  font-size: 10px;
+  letter-spacing: 1.5px;
+}
+
+@media (max-width: 600px) {
+  .navbar {
+    padding: 0 6%;
+  }
+
+  .project-label {
+    font-size: 9px;
+    letter-spacing: 1px;
+  }
+
+  .hero {
+    padding-top: 75px;
+  }
+
+  h1 {
+    letter-spacing: -2px;
+  }
+
+  .hero-description {
+    font-size: 15px;
+  }
+
+  .status-card {
+    padding: 18px;
+  }
+
+  .hero-footer {
+    gap: 20px;
+    font-size: 9px;
+  }
+}
