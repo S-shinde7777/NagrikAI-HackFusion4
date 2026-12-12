@@ -46,6 +46,13 @@ const grievanceHistorySchema = new mongoose.Schema(
   }
 );
 
+grievanceHistorySchema.index({
+  complaint_text: "text",
+  resolution_text: "text",
+  category: "text",
+  subcategory: "text",
+});
+
 module.exports = mongoose.model(
   "GrievanceHistory",
   grievanceHistorySchema
