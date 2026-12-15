@@ -187,4 +187,8 @@ const grievanceSchema = new mongoose.Schema(
   }
 );
 
+grievanceSchema.index({
+  complaint_text: "text",
+});
+
 module.exports = mongoose.model("Grievance", grievanceSchema);
