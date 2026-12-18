@@ -1,0 +1,144 @@
+
+const Grievance = require("../models/Grievance");
+
+const {
+  evaluateGrievancePolicy,
+} = require("../services/policyService");
+
+const {
+  createAuditLog,
+} = require("../services/auditService");
+
+const confirmGrievance = async (req, res) => {
+  try {
+    const { grievance_id } = req.params;
+
+    // Step 1: Find grievance
+    const grievance = await Grievance.findOne({
+      grievance_id,
+    });
+
+    if (!grievance) {
+      return res.status(404).json({
+        success: false,
+        message: "Grievance not found.",
+      });
+    }
+
+    // Step 2: Verify current state
+    if (
+      grievance.status !== "DRAFT" ||
+      grievance.citizen_confirmed === true
+    ) {
+      return res.status(409).json({
+        success: false,
+        message: "This grievance cannot be confirmed in its current state.",
+      });
+    }
+
+    // Step 3: Clarification check
+    if (grievance.clarification_required === true) {
+      return res.status(409).json({
+        success: false,
+        message: "Please provide the requested clarification before confirmation.",
+        clarification_question:
+          grievance.clarification_question,
+      });
+    }
+
+    // Step 4: Category verification
+    if (!grievance.category_id) {
+      return res.status(422).json({
+        success: false,
+        message: "Grievance category is not verified yet.",
+      });
+    }
+
+    // Step 5: Re-evaluate authoritative policy
+    const policyResult = await evaluateGrievancePolicy({
+      category_id: grievance.category_id,
+      confidence: grievance.category_confidence,
+    });
+
+    if (!policyResult.allowed) {
+      return res.status(422).json({
+        success: false,
+        message: "Grievance failed policy verification.",
+        policy_reason: policyResult.reason,
+      });
+    }
+
+    // Step 6: Determine human review requirement
+    const duplicateReviewRequired =
+      grievance.duplicate_review_status === "PENDING_REVIEW" ||
+      (grievance.possible_duplicate_ids || []).length > 0;
+
+    const humanReviewRequired =
+      grievance.human_review_required === true ||
+      policyResult.requires_human_review === true ||
+      duplicateReviewRequired;
+
+    // Step 7: Persist citizen confirmation
+    grievance.citizen_confirmed = true;
+
+    grievance.sensitive =
+      policyResult.category.sensitive;
+
+    grievance.identity_hiding =
+      policyResult.category.identity_hiding;
+
+    grievance.human_review_required =
+      humanReviewRequired;
+
+    if (humanReviewRequired) {
+      grievance.status = "UNDER_REVIEW";
+    } else {
+      grievance.status = "SUBMITTED";
+    }
+
+    await grievance.save();
+
+    // Step 8: Audit confirmation
+    await createAuditLog({
+      actor_type: "CITIZEN",
+      action: "CITIZEN_CONFIRMED_GRIEVANCE",
+      entity_type: "GRIEVANCE",
+      entity_id: grievance.grievance_id,
+      agent_name: "CitizenConfirmationController",
+      policy_rule: policyResult.reason,
+      policy_result: humanReviewRequired
+        ? "HUMAN_REVIEW"
+        : "PASSED",
+      decision_summary: humanReviewRequired
+        ? "Citizen confirmed the grievance. Human review is required before further action."
+        : "Citizen confirmed the grievance after policy verification.",
+      action_status: "SUCCESS",
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: humanReviewRequired
+        ? "Grievance confirmed and forwarded for human review."
+        : "Grievance confirmed successfully.",
+      data: {
+        grievance_id: grievance.grievance_id,
+        citizen_confirmed: grievance.citizen_confirmed,
+        status: grievance.status,
+        human_review_required:
+          grievance.human_review_required,
+      },
+    });
+
+  } catch (error) {
+    console.error("Grievance confirmation error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to confirm grievance.",
+    });
+  }
+};
+
+module.exports = {
+  confirmGrievance,
+};
