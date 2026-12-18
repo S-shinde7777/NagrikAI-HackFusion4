@@ -78,42 +78,81 @@ const confirmGrievance = async (req, res) => {
       policyResult.requires_human_review === true ||
       duplicateReviewRequired;
 
-    // Step 7: Persist citizen confirmation
-    grievance.citizen_confirmed = true;
+    
+    // Step 7: Capture original state before modification
+    const originalState = grievance.toObject();
 
-    grievance.sensitive =
-      policyResult.category.sensitive;
+    try {
+      // Step 8: Persist citizen confirmation
+      grievance.citizen_confirmed = true;
 
-    grievance.identity_hiding =
-      policyResult.category.identity_hiding;
+      grievance.sensitive =
+        policyResult.category.sensitive;
 
-    grievance.human_review_required =
-      humanReviewRequired;
+      grievance.identity_hiding =
+        policyResult.category.identity_hiding;
 
-    if (humanReviewRequired) {
-      grievance.status = "UNDER_REVIEW";
-    } else {
-      grievance.status = "SUBMITTED";
+      grievance.human_review_required =
+        humanReviewRequired;
+
+      if (humanReviewRequired) {
+        grievance.status = "UNDER_REVIEW";
+      } else {
+        grievance.status = "SUBMITTED";
+      }
+
+      await grievance.save();
+
+      // Step 9: Audit confirmation
+      await createAuditLog({
+        actor_type: "CITIZEN",
+        action: "CITIZEN_CONFIRMED_GRIEVANCE",
+        entity_type: "GRIEVANCE",
+        entity_id: grievance.grievance_id,
+        agent_name: "CitizenConfirmationController",
+        policy_rule: policyResult.reason,
+        policy_result: humanReviewRequired
+          ? "HUMAN_REVIEW"
+          : "PASSED",
+        decision_summary: humanReviewRequired
+          ? "Citizen confirmed the grievance. Human review is required before further action."
+          : "Citizen confirmed the grievance after policy verification.",
+        action_status: "SUCCESS",
+      });
+
+    } catch (operationError) {
+      // Step 10: Restore original database state
+      try {
+        const currentGrievance = await Grievance.findOne({
+          grievance_id,
+        });
+
+        if (currentGrievance) {
+          const originalFields = { ...originalState };
+
+          delete originalFields._id;
+          delete originalFields.__v;
+          delete originalFields.createdAt;
+          delete originalFields.updatedAt;
+
+          currentGrievance.set(originalFields);
+
+          await currentGrievance.save();
+
+          console.log(
+            "✅ Grievance confirmation rollback completed."
+          );
+        }
+      } catch (rollbackError) {
+        console.error(
+          "CRITICAL: Grievance rollback failed:",
+          rollbackError
+        );
+      }
+
+      throw operationError;
     }
 
-    await grievance.save();
-
-    // Step 8: Audit confirmation
-    await createAuditLog({
-      actor_type: "CITIZEN",
-      action: "CITIZEN_CONFIRMED_GRIEVANCE",
-      entity_type: "GRIEVANCE",
-      entity_id: grievance.grievance_id,
-      agent_name: "CitizenConfirmationController",
-      policy_rule: policyResult.reason,
-      policy_result: humanReviewRequired
-        ? "HUMAN_REVIEW"
-        : "PASSED",
-      decision_summary: humanReviewRequired
-        ? "Citizen confirmed the grievance. Human review is required before further action."
-        : "Citizen confirmed the grievance after policy verification.",
-      action_status: "SUCCESS",
-    });
 
     return res.status(200).json({
       success: true,
