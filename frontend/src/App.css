@@ -1,195 +1,99 @@
+
 * {
+  margin: 0;
+  padding: 0;
   box-sizing: border-box;
+  font-family: Arial, sans-serif;
 }
 
 body {
-  margin: 0;
-  font-family: Inter, Arial, sans-serif;
-  background: #080d18;
-  color: #f4f7fb;
+  background: linear-gradient(135deg, #667eea, #764ba2);
 }
 
-.app {
+.login-container {
   min-height: 100vh;
-  background:
-    radial-gradient(
-      circle at 75% 20%,
-      rgba(0, 190, 255, 0.10),
-      transparent 35%
-    ),
-    #080d18;
-}
-
-.navbar {
-  height: 82px;
-  padding: 0 8%;
   display: flex;
+  justify-content: center;
   align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 20px;
 }
 
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 21px;
-  font-weight: 700;
-  letter-spacing: -0.5px;
+.login-card {
+  width: 100%;
+  max-width: 400px;
+  padding: 40px;
+  background: white;
+  border-radius: 20px;
+  box-shadow: 0 15px 40px rgba(0, 0, 0, 0.2);
 }
 
-.brand-logo {
-  width: 38px;
-  height: 38px;
-  display: grid;
-  place-items: center;
-  border-radius: 12px;
-  background: #13c8e8;
-  color: #07111b;
-  font-size: 22px;
-  font-weight: 800;
-}
-
-.project-label {
-  font-size: 11px;
-  letter-spacing: 2px;
-  color: #7f91a9;
-}
-
-.hero {
-  width: min(760px, 84%);
-  margin: 0 auto;
-  padding: 110px 0 50px;
-}
-
-.hero-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  color: #13c8e8;
-  font-size: 11px;
-  letter-spacing: 2px;
-  font-weight: 700;
-}
-
-.tag-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #13c8e8;
-  box-shadow: 0 0 12px #13c8e8;
+.login-icon {
+  text-align: center;
+  font-size: 45px;
+  margin-bottom: 15px;
 }
 
 h1 {
-  margin: 28px 0 20px;
-  font-size: clamp(48px, 8vw, 86px);
-  line-height: 1.04;
-  letter-spacing: -4px;
+  text-align: center;
+  color: #222;
+  margin-bottom: 10px;
 }
 
-h1 span {
-  color: #13c8e8;
+.subtitle {
+  text-align: center;
+  color: #888;
+  margin-bottom: 30px;
 }
 
-.hero-description {
-  max-width: 520px;
-  color: #9aa9bd;
-  font-size: 17px;
-  line-height: 1.8;
-}
-
-.status-card {
-  margin-top: 48px;
-  padding: 24px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.035);
-}
-
-.status-label {
+label {
   display: block;
-  margin-bottom: 12px;
-  color: #7f91a9;
-  font-size: 10px;
-  letter-spacing: 2px;
+  margin-bottom: 8px;
+  color: #333;
+  font-weight: bold;
 }
 
-.status-info strong {
-  font-size: 20px;
+input {
+  width: 100%;
+  padding: 14px;
+  margin-bottom: 20px;
+  border: 1px solid #ddd;
+  border-radius: 10px;
+  outline: none;
 }
 
-.status-info p {
-  margin: 8px 0 0;
-  color: #8495aa;
-  font-size: 13px;
+input:focus {
+  border-color: #667eea;
 }
 
-.status-indicator {
-  width: 42px;
-  height: 42px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.06);
+.forgot {
+  text-align: right;
+  margin-bottom: 20px;
 }
 
-.status-indicator span {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: #8495aa;
+a {
+  color: #667eea;
+  text-decoration: none;
 }
 
-.status-indicator.online span {
-  background: #35e6a1;
-  box-shadow: 0 0 15px #35e6a1;
+button {
+  width: 100%;
+  padding: 14px;
+  border: none;
+  border-radius: 10px;
+  background: #667eea;
+  color: white;
+  font-size: 16px;
+  cursor: pointer;
+  transition: 0.3s;
 }
 
-.status-indicator.offline span {
-  background: #ff5b6e;
-  box-shadow: 0 0 15px #ff5b6e;
+button:hover {
+  background: #5145cd;
 }
 
-.hero-footer {
-  margin-top: 65px;
-  display: flex;
-  justify-content: space-between;
-  color: #526176;
-  font-size: 10px;
-  letter-spacing: 1.5px;
-}
-
-@media (max-width: 600px) {
-  .navbar {
-    padding: 0 6%;
-  }
-
-  .project-label {
-    font-size: 9px;
-    letter-spacing: 1px;
-  }
-
-  .hero {
-    padding-top: 75px;
-  }
-
-  h1 {
-    letter-spacing: -2px;
-  }
-
-  .hero-description {
-    font-size: 15px;
-  }
-
-  .status-card {
-    padding: 18px;
-  }
-
-  .hero-footer {
-    gap: 20px;
-    font-size: 9px;
-  }
+.signup {
+  text-align: center;
+  margin-top: 25px;
+  color: #777;
+  font-size: 14px;
 }
