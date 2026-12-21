@@ -6,7 +6,7 @@ const auditLogSchema = new mongoose.Schema(
     // Who performed the action?
     actor_type: {
       type: String,
-      enum: ["CITIZEN", "AI_AGENT", "HUMAN_OFFICER", "SYSTEM"],
+      enum: ["CITIZEN", "AI_AGENT", "HUMAN_OFFICER","ADMIN", "SYSTEM"],
       required: true,
       index: true,
     },
@@ -25,7 +25,7 @@ const auditLogSchema = new mongoose.Schema(
 
     entity_type: {
       type: String,
-      enum: ["GRIEVANCE", "WORK_ORDER", "DUPLICATE_GROUP", "SYSTEM"],
+      enum: ["GRIEVANCE", "WORK_ORDER", "DUPLICATE_GROUP", "USER", "SYSTEM"],
       required: true,
     },
 

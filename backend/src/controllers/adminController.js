@@ -2,6 +2,7 @@
 const User = require("../models/User");
 const Department = require("../models/Department");
 const mongoose = require("mongoose");
+const { createAuditLog } = require("../services/auditService");
 
 // Create a new officer
 const createOfficer = async (req, res) => {
@@ -69,6 +70,21 @@ const createOfficer = async (req, res) => {
       role: "OFFICER",
       department_id: department.department_id,
       is_active: true,
+    });
+
+
+    await createAuditLog({
+      actor_type: "ADMIN",
+      actor_id: req.user.id.toString(),
+      action: "OFFICER_CREATED",
+      entity_type: "USER",
+      entity_id: officer._id.toString(),
+      decision_summary: "Admin created a new Officer account.",
+      metadata: {
+        officer_name: officer.name,
+        department_id: officer.department_id,
+        department_name: department.department_name,
+      },
     });
 
     return res.status(201).json({
@@ -189,8 +205,30 @@ const updateOfficerStatus = async (req, res) => {
       });
     }
 
+    
+    const previousStatus = officer.is_active;
+
     officer.is_active = is_active;
     await officer.save();
+
+    await createAuditLog({
+      actor_type: "ADMIN",
+      actor_id: req.user.id.toString(),
+      action: is_active
+        ? "OFFICER_ACTIVATED"
+        : "OFFICER_DEACTIVATED",
+      entity_type: "USER",
+      entity_id: officer._id.toString(),
+      decision_summary: is_active
+        ? "Admin activated an Officer account."
+        : "Admin deactivated an Officer account.",
+      metadata: {
+        officer_name: officer.name,
+        previous_status: previousStatus,
+        new_status: is_active,
+      },
+    });
+
 
     return res.status(200).json({
       success: true,
@@ -218,9 +256,103 @@ const updateOfficerStatus = async (req, res) => {
 };
 
 
+// Reassign Officer to another department
+const reassignOfficerDepartment = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { department_id } = req.body;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid Officer ID.",
+      });
+    }
+
+    if (
+      typeof department_id !== "string" ||
+      !department_id.trim()
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid department_id is required.",
+      });
+    }
+
+    const officer = await User.findOne({
+      _id: id,
+      role: "OFFICER",
+    });
+
+    if (!officer) {
+      return res.status(404).json({
+        success: false,
+        message: "Officer not found.",
+      });
+    }
+
+    const department = await Department.findOne({
+      department_id: department_id.trim(),
+    });
+
+    if (!department) {
+      return res.status(404).json({
+        success: false,
+        message: "Department not found.",
+      });
+    }
+
+    
+    const previousDepartmentId = officer.department_id;
+
+    officer.department_id = department.department_id;
+    await officer.save();
+
+    await createAuditLog({
+      actor_type: "ADMIN",
+      actor_id: req.user.id.toString(),
+      action: "OFFICER_DEPARTMENT_REASSIGNED",
+      entity_type: "USER",
+      entity_id: officer._id.toString(),
+      decision_summary:
+        "Admin reassigned an Officer to another department.",
+      metadata: {
+        officer_name: officer.name,
+        previous_department_id: previousDepartmentId,
+        new_department_id: department.department_id,
+        new_department_name: department.department_name,
+      },
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Officer department reassigned successfully.",
+      officer: {
+        id: officer._id,
+        name: officer.name,
+        role: officer.role,
+        previous_department_id: previousDepartmentId,
+        department_id: officer.department_id,
+        department_name: department.department_name,
+      },
+    });
+
+  } catch (error) {
+    console.error("Reassign officer department error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to reassign Officer department.",
+    });
+  }
+};
+
+
+
 
 module.exports = {
   createOfficer,
   listOfficers,
   updateOfficerStatus,
+  reassignOfficerDepartment,
 };

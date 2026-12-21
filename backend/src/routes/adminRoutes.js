@@ -7,6 +7,7 @@ const {
   createOfficer,
   listOfficers,
   updateOfficerStatus,
+  reassignOfficerDepartment,
 } = require("../controllers/adminController");
 
 const {
@@ -40,6 +41,14 @@ router.patch(
   protect,
   authorizeRoles("ADMIN"),
   updateOfficerStatus
+);
+
+// Admin-only: Reassign Officer Department
+router.patch(
+  "/officers/:id/department",
+  protect,
+  authorizeRoles("ADMIN"),
+  reassignOfficerDepartment
 );
 
 module.exports = router;
