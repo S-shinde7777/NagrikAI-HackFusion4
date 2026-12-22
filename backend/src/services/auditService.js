@@ -18,8 +18,9 @@ const createAuditLog = async ({
   error_message = null,
   trace_id = null,
   metadata = {},
+  session = null,
 }) => {
-  const auditRecord = await AuditLog.create({
+  const auditRecord = new AuditLog({
     actor_type,
     actor_id,
     action,
@@ -38,9 +39,9 @@ const createAuditLog = async ({
     metadata,
   });
 
+  await auditRecord.save(session ? { session } : {});
+
   return auditRecord;
 };
 
-module.exports = {
-  createAuditLog,
-};
+module.exports = { createAuditLog };

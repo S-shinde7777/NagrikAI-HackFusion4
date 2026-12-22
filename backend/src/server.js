@@ -8,6 +8,7 @@ const dataRoutes = require("./routes/dataRoutes");
 const grievanceRoutes = require("./routes/grievanceRoutes");
 const authRoutes = require("./routes/authRoutes");
 const adminRoutes = require("./routes/adminRoutes");
+const officerRoutes = require("./routes/officerRoutes");
 
 const app = express();
 
@@ -18,6 +19,7 @@ app.use("/api", dataRoutes);
 app.use("/api/grievances", grievanceRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/admin", adminRoutes);
+app.use("/api/officer", officerRoutes);
 
 app.get("/api/health", (req, res) => {
   res.status(200).json({

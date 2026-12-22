@@ -1,4 +1,3 @@
-
 const mongoose = require("mongoose");
 
 const grievanceSchema = new mongoose.Schema(
@@ -36,14 +35,14 @@ const grievanceSchema = new mongoose.Schema(
     },
 
     clarification_required: {
-  type: Boolean,
-  default: false,
-},
+      type: Boolean,
+      default: false,
+    },
 
-clarification_question: {
-  type: String,
-  default: null,
-},
+    clarification_question: {
+      type: String,
+      default: null,
+    },
 
     // Structured complaint information
     category_id: {
@@ -185,6 +184,32 @@ clarification_question: {
       default: null,
     },
 
+    resolution_status: {
+      type: String,
+      enum: ["NOT_SUBMITTED", "PENDING_REVIEW", "APPROVED", "REJECTED"],
+      default: "NOT_SUBMITTED",
+    },
+
+    resolution_submitted_by: {
+      type: String,
+      default: null,
+    },
+
+    resolution_submitted_at: {
+      type: Date,
+      default: null,
+    },
+
+    resolution_reviewed_at: {
+      type: Date,
+      default: null,
+    },
+
+    resolution_review_note: {
+      type: String,
+      default: null,
+    },
+
     // Demo data identification
     data_origin: {
       type: String,
@@ -194,8 +219,7 @@ clarification_question: {
   {
     timestamps: true,
     collection: "grievances",
-  }
+  },
 );
-
 
 module.exports = mongoose.model("Grievance", grievanceSchema);
