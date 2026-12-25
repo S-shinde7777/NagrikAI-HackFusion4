@@ -450,7 +450,7 @@ const submitWorkOrderResolution = async (req, res) => {
         human_review_required: false,
         sensitive: false,
         identity_hiding: false,
-        resolution_status: "NOT_SUBMITTED",
+        resolution_status: { $in: ["NOT_SUBMITTED", "REJECTED"] }
       }).session(session);
 
       if (!grievance) {
@@ -470,7 +470,7 @@ const submitWorkOrderResolution = async (req, res) => {
           {
             _id: grievance._id,
             status: "IN_PROGRESS",
-            resolution_status: "NOT_SUBMITTED",
+            resolution_status: { $in: ["NOT_SUBMITTED", "REJECTED"] },
             human_review_required: false,
             sensitive: false,
             identity_hiding: false,
