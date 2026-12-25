@@ -44,6 +44,23 @@ const grievanceSchema = new mongoose.Schema(
       default: null,
     },
 
+        clarification_response: {
+      type: String,
+      default: null,
+      maxlength: 2000,
+    },
+
+    clarification_submitted_at: {
+      type: Date,
+      default: null,
+    },
+
+    clarification_attempts: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+
     // Structured complaint information
     category_id: {
       type: String,
