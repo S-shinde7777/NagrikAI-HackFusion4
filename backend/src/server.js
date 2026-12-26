@@ -4,6 +4,9 @@ const cors = require("cors");
 require("dotenv").config();
 
 const connectDB = require("./config/db");
+const {
+  startLangfuse,
+} = require("./instrumentation");
 
 const dataRoutes = require("./routes/dataRoutes");
 const grievanceRoutes = require("./routes/grievanceRoutes");
@@ -12,6 +15,7 @@ const adminRoutes = require("./routes/adminRoutes");
 const officerRoutes = require("./routes/officerRoutes");
 const resolutionReviewRoutes = require("./routes/resolutionReviewRoutes");
 const slaRoutes = require("./routes/slaRoutes");
+const traceRoutes = require("./routes/traceRoutes");
 
 const app = express();
 
@@ -25,6 +29,7 @@ app.use("/api/admin", adminRoutes);
 app.use("/api/officer", officerRoutes);
 app.use("/api/resolution-review", resolutionReviewRoutes);
 app.use("/api/sla", slaRoutes);
+app.use("/api/trace", traceRoutes);
 
 app.get("/api/health", (req, res) => {
   res.status(200).json({
@@ -42,11 +47,25 @@ app.get("/", (req, res) => {
 const PORT = process.env.PORT || 5000;
 
 const startServer = async () => {
-  await connectDB();
+  try {
+    try {
+      await startLangfuse();
+    } catch (error) {
+      console.error(
+        "Langfuse unavailable. Continuing without observability:",
+        error.message
+      );
+    }
 
-  app.listen(PORT, () => {
-    console.log(`NagrikAI backend running on port ${PORT}`);
-  });
+    await connectDB();
+
+    app.listen(PORT, () => {
+      console.log(`NagrikAI backend running on port ${PORT}`);
+    });
+  } catch (error) {
+    console.error("Backend startup failed:", error);
+    process.exit(1);
+  }
 };
 
 startServer();

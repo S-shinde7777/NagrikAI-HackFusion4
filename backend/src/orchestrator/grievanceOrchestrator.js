@@ -1,4 +1,3 @@
-
 const Grievance = require("../models/Grievance");
 
 const { createGrievanceDraft } = require("../services/grievanceService");
@@ -10,23 +9,128 @@ const { detectDuplicates } = require("../agents/duplicateAgent");
 const { runPolicySafetyAgent } = require("../agents/policySafetyAgent");
 
 const { createAuditLog } = require("../services/auditService");
+const { getLangfuseTracing } = require("../instrumentation");
 
+// Centralized audit wrapper for agents that do not log their own execution.
+const runAuditedAgent = async ({
+  agent_name,
+  action,
+  grievance_id,
+  trace_id,
+  execute,
+  getMetadata,
+  getConfidence,
+  getDecisionSummary,
+}) => {
+  try {
+    const tracing = await getLangfuseTracing();
 
-const processGrievanceDraft = async (input) => {
+    const result = tracing
+      ? await tracing.startActiveObservation(agent_name, async (span) => {
+          span.update({
+            input: {
+              agent: agent_name,
+            },
+          });
+
+          const agentResult = await execute();
+
+          span.update({
+            output: {
+              decision_summary: getDecisionSummary(agentResult),
+              model: agentResult?.model || agentResult?.model_name || null,
+              confidence: getConfidence ? getConfidence(agentResult) : null,
+              metadata: getMetadata(agentResult),
+            },
+          });
+
+          return agentResult;
+        })
+      : await execute();
+
+    await createAuditLog({
+      actor_type: "AI_AGENT",
+      action,
+      entity_type: "GRIEVANCE",
+      entity_id: grievance_id,
+      agent_name,
+      model_name: result?.model || result?.model_name || null,
+      confidence: getConfidence ? getConfidence(result) : null,
+      decision_summary: getDecisionSummary(result),
+      action_status: "SUCCESS",
+      trace_id,
+      metadata: getMetadata(result),
+    });
+
+    return result;
+  } catch (error) {
+    try {
+      await createAuditLog({
+        actor_type: "AI_AGENT",
+        action: `${action}_FAILED`,
+        entity_type: "GRIEVANCE",
+        entity_id: grievance_id,
+        agent_name,
+        decision_summary: `${agent_name} execution failed.`,
+        action_status: "FAILED",
+        error_message: error.message,
+        trace_id,
+      });
+    } catch (auditError) {
+      console.error(
+        `${agent_name} failure audit could not be recorded:`,
+        auditError.message,
+      );
+    }
+
+    throw error;
+  }
+};
+
+const processGrievanceDraftInternal = async (input) => {
   const draft = await createGrievanceDraft(input);
 
   const { grievance_id, trace_id } = draft;
 
   try {
     // Step 1: Intake Agent
-    const intakeResult = await analyzeComplaint(
-      input.complaint_text
-    );
+    const intakeResult = await runAuditedAgent({
+      agent_name: "IntakeAgent",
+      action: "INTAKE_ANALYSIS_COMPLETED",
+      grievance_id,
+      trace_id,
+      execute: () => analyzeComplaint(input.complaint_text),
+      getMetadata: (result) => ({
+        language: result.language || null,
+        sentiment: result.sentiment || null,
+        urgency: result.urgency || null,
+        clarification_required: result.clarification_required === true,
+      }),
+      getConfidence: (result) =>
+        typeof result.confidence === "number" ? result.confidence : null,
+      getDecisionSummary: (result) =>
+        result.clarification_required === true
+          ? "Intake analysis completed. Additional citizen clarification is required."
+          : "Intake analysis completed successfully.",
+    });
 
     // Step 2: Classification Agent
-    const classificationResult = await classifyComplaint(
-      input.complaint_text
-    );
+    const classificationResult = await runAuditedAgent({
+      agent_name: "ClassificationAgent",
+      action: "CLASSIFICATION_COMPLETED",
+      grievance_id,
+      trace_id,
+      execute: () => classifyComplaint(input.complaint_text),
+      getMetadata: (result) => ({
+        category_id: result.category_id || null,
+        subcategory: result.subcategory || null,
+        needs_human_review: result.needs_human_review === true,
+      }),
+      getConfidence: (result) =>
+        typeof result.confidence === "number" ? result.confidence : null,
+      getDecisionSummary: (result) =>
+        result.decision_summary || "Complaint classification completed.",
+    });
 
     // Step 3: Policy & Safety Agent
     let policyResult = null;
@@ -53,17 +157,54 @@ const processGrievanceDraft = async (input) => {
 
     if (canRunFurtherAnalysis) {
       // Step 5: RAG Agent
-      ragResult = await analyzeWithRAG(
-        input.complaint_text
-      );
+      ragResult = await runAuditedAgent({
+        agent_name: "RAGAgent",
+        action: "RAG_ANALYSIS_COMPLETED",
+        grievance_id,
+        trace_id,
+        execute: () => analyzeWithRAG(input.complaint_text),
+        getMetadata: (result) => ({
+          evidence_available: result.evidence_available === true,
+          retrieved_cases_count: Array.isArray(result.retrieved_cases)
+            ? result.retrieved_cases.length
+            : Array.isArray(result.retrieved_case_ids)
+              ? result.retrieved_case_ids.length
+              : 0,
+          protected_record: result.protected_record === true,
+        }),
+        getDecisionSummary: (result) =>
+          result.evidence_available === true
+            ? "RAG analysis completed with historical evidence."
+            : "RAG analysis completed without sufficient historical evidence.",
+      });
 
       // Step 6: Duplicate Detection Agent
-      duplicateResult = await detectDuplicates({
-        complaint_text: input.complaint_text,
-        category_id: classificationResult.category_id,
-        broad_location_taluka: input.broad_location_taluka,
-        broad_location_locality: input.broad_location_locality,
-        exclude_grievance_id: grievance_id,
+      duplicateResult = await runAuditedAgent({
+        agent_name: "DuplicateDetectionAgent",
+        action: "DUPLICATE_DETECTION_COMPLETED",
+        grievance_id,
+        trace_id,
+        execute: () =>
+          detectDuplicates({
+            complaint_text: input.complaint_text,
+            category_id: classificationResult.category_id,
+            broad_location_taluka: input.broad_location_taluka,
+            broad_location_locality: input.broad_location_locality,
+            exclude_grievance_id: grievance_id,
+          }),
+        getMetadata: (result) => ({
+          candidates_checked: result.candidates_checked || 0,
+          possible_duplicates_found: Array.isArray(
+            result.possible_duplicate_ids,
+          )
+            ? result.possible_duplicate_ids.length
+            : 0,
+          requires_human_review: result.requires_human_review === true,
+        }),
+        getDecisionSummary: (result) =>
+          result.requires_human_review === true
+            ? "Duplicate detection completed. Possible matches require human review."
+            : "Duplicate detection completed. No human review was required.",
       });
     }
 
@@ -102,7 +243,7 @@ const processGrievanceDraft = async (input) => {
 
     if (!grievance) {
       throw new Error(
-        "Grievance draft not found during AI result persistence."
+        "Grievance draft not found during AI result persistence.",
       );
     }
 
@@ -118,30 +259,24 @@ const processGrievanceDraft = async (input) => {
     grievance.clarification_question =
       intakeResult.clarification_question || null;
 
-    grievance.category_id =
-      classificationResult.category_id || null;
+    grievance.category_id = classificationResult.category_id || null;
 
-    grievance.subcategory =
-      classificationResult.subcategory || null;
+    grievance.subcategory = classificationResult.subcategory || null;
 
     grievance.category_confidence =
       typeof classificationResult.confidence === "number"
         ? classificationResult.confidence
         : 0;
 
-    grievance.sensitive =
-      categoryPolicy.sensitive === true;
+    grievance.sensitive = categoryPolicy.sensitive === true;
 
-    grievance.identity_hiding =
-      categoryPolicy.identity_hiding === true;
+    grievance.identity_hiding = categoryPolicy.identity_hiding === true;
 
-    grievance.human_review_required =
-      humanReviewRequired;
+    grievance.human_review_required = humanReviewRequired;
 
-    grievance.human_review_reason =
-      humanReviewRequired
-        ? reviewReasons.join("|")
-        : null;
+    grievance.human_review_reason = humanReviewRequired
+      ? reviewReasons.join("|")
+      : null;
 
     grievance.possible_duplicate_ids =
       duplicateResult?.possible_duplicate_ids || [];
@@ -151,7 +286,7 @@ const processGrievanceDraft = async (input) => {
         ? "PENDING_REVIEW"
         : "NOT_CHECKED";
 
-    // Safety: citizen confirmation is still pending.
+    // Citizen confirmation is still pending.
     // Never submit or assign a grievance here.
     grievance.citizen_confirmed = false;
     grievance.status = "DRAFT";
@@ -173,15 +308,13 @@ const processGrievanceDraft = async (input) => {
       rag: ragResult,
       duplicate_detection: duplicateResult,
     };
-
   } catch (error) {
     await createAuditLog({
       actor_type: "SYSTEM",
       action: "GRIEVANCE_ORCHESTRATION_FAILED",
       entity_type: "GRIEVANCE",
       entity_id: grievance_id,
-      decision_summary:
-        "Grievance draft processing failed during AI analysis.",
+      decision_summary: "Grievance draft processing failed during AI analysis.",
       action_status: "FAILED",
       error_message: error.message,
       trace_id,
@@ -191,6 +324,45 @@ const processGrievanceDraft = async (input) => {
   }
 };
 
+const processGrievanceDraft = async (input) => {
+  const tracing = await getLangfuseTracing();
+
+  // Langfuse unavailable: preserve normal application execution.
+  if (!tracing) {
+    return processGrievanceDraftInternal(input);
+  }
+
+  return tracing.startActiveObservation(
+    "NagrikAI Grievance Orchestration",
+    async (rootSpan) => {
+      rootSpan.update({
+        input: {
+          intake_channel: input.intake_channel || "WEB",
+          language: input.language || "Other",
+        },
+      });
+
+      const result = await processGrievanceDraftInternal(input);
+
+      rootSpan.update({
+        metadata: {
+          grievance_trace_id: result.trace_id,
+          grievance_id: result.grievance_id,
+          human_review_required: result.human_review_required,
+        },
+        output: {
+          status: result.status,
+          citizen_confirmed: result.citizen_confirmed,
+          human_review_required: result.human_review_required,
+          category_id: result.classification?.category_id || null,
+        },
+      });
+
+      return result;
+    },
+    { asType: "chain" }
+  );
+};
 
 module.exports = {
   processGrievanceDraft,

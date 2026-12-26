@@ -13,6 +13,9 @@
   "type": "commonjs",
   "dependencies": {
     "@google/genai": "^3.9.0",
+    "@langfuse/otel": "^6.2.0",
+    "@langfuse/tracing": "^6.2.0",
+    "@opentelemetry/sdk-node": "^0.223.3",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
     "csv-parser": "^3.2.1",
