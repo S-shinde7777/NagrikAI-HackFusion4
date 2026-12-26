@@ -9,10 +9,17 @@ const {
   submitClarification,
 } = require("../controllers/clarificationController");
 
+const {
+  trackGrievance,
+} = require("../controllers/trackingController");
+
 // Citizen confirms an analyzed grievance
 router.post("/:grievance_id/confirm", confirmGrievance);
 
 // Citizen submits clarification for an existing grievance
 router.post("/:grievance_id/clarification", submitClarification);
+
+// Citizen tracks a confirmed grievance
+router.get("/:grievance_id/track", trackGrievance);
 
 module.exports = router;
