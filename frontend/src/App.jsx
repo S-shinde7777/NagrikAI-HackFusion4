@@ -1,3 +1,5 @@
+import Login from "./pages/Login";
+import AdminDashboard from "./pages/AdminDashboard";
 import OfficerDashboard from "./pages/OfficerDashboard";
 import { useLocation } from "react-router-dom";
 import CitizenChat from "./pages/CitizenChat";
@@ -52,6 +54,8 @@ function Navbar() {
 
       <div className={`nav-links ${menuOpen ? "show-menu" : ""}`}>
         <a href="/#features" onClick={() => setMenuOpen(false)}>Features</a>
+        <Link to="/login" className="nav-cta">
+          Login <ArrowRight size={16} /></Link>
         <a href="/#how-it-works" onClick={() => setMenuOpen(false)}>How it works</a>
         <Link to="/track" onClick={() => setMenuOpen(false)}>Track Complaint</Link>
         <Link to="/officer" onClick={() => setMenuOpen(false)}>Officer Portal</Link>
@@ -293,12 +297,15 @@ function AppLayout() {
 
   return (
     <>
-      {location.pathname !== "/officer" && <Navbar />}
+      {!["/officer", "/admin", "/login"].includes(location.pathname) && <Navbar />}
 
       <Routes>
         <Route path="/" element={<Home />} />
 
         <Route path="/complaint" element={<CitizenChat />} />
+        <Route path="/login" element={<Login />} />
+
+        <Route path="*" element={<Placeholder />} />
 
         <Route
           path="/track"
@@ -308,7 +315,12 @@ function AppLayout() {
               description="Check your grievance reference number and follow its progress."
             />
           }
+          
         />
+        <Route
+         path="/admin"
+         element={<AdminDashboard />}
+       />
 
         <Route
           path="/officer"
