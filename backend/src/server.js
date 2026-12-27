@@ -16,6 +16,7 @@ const officerRoutes = require("./routes/officerRoutes");
 const resolutionReviewRoutes = require("./routes/resolutionReviewRoutes");
 const slaRoutes = require("./routes/slaRoutes");
 const traceRoutes = require("./routes/traceRoutes");
+const publicDashboardRoutes = require("./routes/publicDashboardRoutes");
 
 const app = express();
 
@@ -30,6 +31,7 @@ app.use("/api/officer", officerRoutes);
 app.use("/api/resolution-review", resolutionReviewRoutes);
 app.use("/api/sla", slaRoutes);
 app.use("/api/trace", traceRoutes);
+app.use("/api/public", publicDashboardRoutes);
 
 app.get("/api/health", (req, res) => {
   res.status(200).json({
