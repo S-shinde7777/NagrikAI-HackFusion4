@@ -24,6 +24,7 @@
     "express-validator": "^7.3.2",
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.13.4",
+    "multer": "^2.5.0",
     "readline-sync": "^1.4.10"
   },
   "devDependencies": {

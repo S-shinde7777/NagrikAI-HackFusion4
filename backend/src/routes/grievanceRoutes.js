@@ -1,3 +1,4 @@
+
 const express = require("express");
 const router = express.Router();
 
@@ -12,6 +13,21 @@ const {
 const {
   trackGrievance,
 } = require("../controllers/trackingController");
+
+const {
+  processVoiceGrievance,
+} = require("../controllers/voiceController");
+
+const {
+  handleVoiceUpload,
+} = require("../middleware/voiceUploadMiddleware");
+
+// Citizen submits a voice-based grievance
+router.post(
+  "/voice",
+  handleVoiceUpload,
+  processVoiceGrievance
+);
 
 // Citizen confirms an analyzed grievance
 router.post("/:grievance_id/confirm", confirmGrievance);
