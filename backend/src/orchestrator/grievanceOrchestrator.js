@@ -235,6 +235,14 @@ const processGrievanceDraftInternal = async (input) => {
 
     // Step 8: Extract authoritative category policy flags
     const categoryPolicy = policyResult?.category || {};
+    // Extract department and SLA from verified category policy.
+    const responsibleDepartmentId =
+      categoryPolicy.responsible_department_id || null;
+
+    const slaDays =
+      typeof categoryPolicy.sla_days === "number"
+        ? categoryPolicy.sla_days
+        : null;
 
     // Step 9: Persist AI analysis in MongoDB
     const grievance = await Grievance.findOne({
@@ -262,6 +270,11 @@ const processGrievanceDraftInternal = async (input) => {
     grievance.category_id = classificationResult.category_id || null;
 
     grievance.subcategory = classificationResult.subcategory || null;
+
+    // Persist department and SLA policy decisions.
+    grievance.department_id = responsibleDepartmentId;
+    grievance.assigned_department_id = responsibleDepartmentId;
+    grievance.sla_days = slaDays;
 
     grievance.category_confidence =
       typeof classificationResult.confidence === "number"
@@ -360,7 +373,7 @@ const processGrievanceDraft = async (input) => {
 
       return result;
     },
-    { asType: "chain" }
+    { asType: "chain" },
   );
 };
 

@@ -22,11 +22,21 @@ const {
   handleVoiceUpload,
 } = require("../middleware/voiceUploadMiddleware");
 
+const {
+  processTextGrievance,
+} = require("../controllers/textController");
+
 // Citizen submits a voice-based grievance
 router.post(
   "/voice",
   handleVoiceUpload,
   processVoiceGrievance
+);
+
+// Citizen submits a text-based grievance
+router.post(
+  "/text",
+  processTextGrievance
 );
 
 // Citizen confirms an analyzed grievance

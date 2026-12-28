@@ -25,7 +25,7 @@ const grievanceSchema = new mongoose.Schema(
 
     intake_channel: {
       type: String,
-      enum: ["WEB", "WHATSAPP", "VOICE"],
+      enum: ["WEB", "WHATSAPP", "VOICE", "TEXT"],
       default: "WEB",
     },
 

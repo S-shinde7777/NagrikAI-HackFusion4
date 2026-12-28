@@ -31,10 +31,11 @@ const createGrievanceDraft = async ({
   ];
 
   const allowedChannels = [
-    "WEB",
-    "WHATSAPP",
-    "VOICE",
-  ];
+  "WEB",
+  "WHATSAPP",
+  "VOICE",
+  "TEXT",
+];
 
   if (!allowedLanguages.includes(language)) {
     throw new Error("Unsupported complaint language.");
