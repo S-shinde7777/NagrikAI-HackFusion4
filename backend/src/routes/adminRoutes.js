@@ -11,6 +11,11 @@ const {
 } = require("../controllers/adminController");
 
 const {
+  listDuplicateGroups,
+  reviewDuplicateGroup,
+} = require("../controllers/duplicateReviewController");
+
+const {
   protect,
 } = require("../middleware/authMiddleware");
 
@@ -49,6 +54,22 @@ router.patch(
   protect,
   authorizeRoles("ADMIN"),
   reassignOfficerDepartment
+);
+
+// Admin-only: List duplicate groups
+router.get(
+  "/duplicate-groups",
+  protect,
+  authorizeRoles("ADMIN"),
+  listDuplicateGroups
+);
+
+// Admin-only: Confirm or reject duplicate group
+router.patch(
+  "/duplicate-groups/:groupId/review",
+  protect,
+  authorizeRoles("ADMIN"),
+  reviewDuplicateGroup
 );
 
 module.exports = router;

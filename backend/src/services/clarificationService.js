@@ -1,4 +1,3 @@
-
 const mongoose = require("mongoose");
 
 const Grievance = require("../models/Grievance");
@@ -11,10 +10,11 @@ const { detectDuplicates } = require("../agents/duplicateAgent");
 const { runPolicySafetyAgent } = require("../agents/policySafetyAgent");
 
 const { createAuditLog } = require("./auditService");
+const { assignDuplicateGroup } = require("./duplicateGroupService");
 
 const reprocessClarifiedGrievance = async (
   grievance,
-  clarificationResponse
+  clarificationResponse,
 ) => {
   if (!grievance?.grievance_id) {
     throw new Error("A valid grievance is required.");
@@ -45,8 +45,7 @@ ${response}
     // Step 1: Run AI agents before modifying the database.
     const intakeResult = await analyzeComplaint(combinedComplaint);
 
-    const classificationResult =
-      await classifyComplaint(combinedComplaint);
+    const classificationResult = await classifyComplaint(combinedComplaint);
 
     if (classificationResult.category_id) {
       policyResult = await runPolicySafetyAgent({
@@ -138,10 +137,8 @@ ${response}
         currentGrievance.clarification_attempts += 1;
 
         currentGrievance.ai_summary = intakeResult.summary || null;
-        currentGrievance.sentiment =
-          intakeResult.sentiment || "UNKNOWN";
-        currentGrievance.priority =
-          intakeResult.urgency || "MEDIUM";
+        currentGrievance.sentiment = intakeResult.sentiment || "UNKNOWN";
+        currentGrievance.priority = intakeResult.urgency || "MEDIUM";
 
         currentGrievance.clarification_required =
           intakeResult.clarification_required === true;
@@ -149,45 +146,92 @@ ${response}
         currentGrievance.clarification_question =
           intakeResult.clarification_question || null;
 
-        currentGrievance.category_id =
-          classificationResult.category_id || null;
+        currentGrievance.category_id = classificationResult.category_id || null;
 
-        currentGrievance.subcategory =
-          classificationResult.subcategory || null;
+        currentGrievance.subcategory = classificationResult.subcategory || null;
 
         currentGrievance.category_confidence =
           typeof classificationResult.confidence === "number"
             ? classificationResult.confidence
             : 0;
 
-        currentGrievance.sensitive =
-          categoryPolicy.sensitive === true;
+        currentGrievance.sensitive = categoryPolicy.sensitive === true;
 
         currentGrievance.identity_hiding =
           categoryPolicy.identity_hiding === true;
 
-        currentGrievance.human_review_required =
-          humanReviewRequired;
+        // Update duplicate state without silently clearing an existing group.
+        const hasNewDuplicateReview =
+          duplicateResult?.requires_human_review === true &&
+          Array.isArray(duplicateResult.possible_duplicate_ids) &&
+          duplicateResult.possible_duplicate_ids.length > 0;
+
+        const existingGroupIsFinalized =
+          Boolean(currentGrievance.duplicate_group_id) &&
+          ["CONFIRMED", "REJECTED"].includes(
+            currentGrievance.duplicate_review_status,
+          );
+
+        if (hasNewDuplicateReview && !existingGroupIsFinalized) {
+          currentGrievance.possible_duplicate_ids =
+            duplicateResult.possible_duplicate_ids;
+
+          currentGrievance.duplicate_review_status = "PENDING_REVIEW";
+        } else if (
+          !hasNewDuplicateReview &&
+          !currentGrievance.duplicate_group_id
+        ) {
+          currentGrievance.possible_duplicate_ids = [];
+          currentGrievance.duplicate_review_status = "NOT_CHECKED";
+        }
+
+        // Preserve an existing pending duplicate review.
+        const existingDuplicateReviewPending =
+          Boolean(currentGrievance.duplicate_group_id) &&
+          currentGrievance.duplicate_review_status === "PENDING_REVIEW";
+
+        if (
+          existingDuplicateReviewPending &&
+          !reviewReasons.includes("POSSIBLE_DUPLICATES_REQUIRE_REVIEW")
+        ) {
+          reviewReasons.push("POSSIBLE_DUPLICATES_REQUIRE_REVIEW");
+        }
+
+        // Recalculate review state after duplicate-state handling.
+        currentGrievance.human_review_required = reviewReasons.length > 0;
 
         currentGrievance.human_review_reason =
-          humanReviewRequired ? reviewReasons.join("|") : null;
-
-        // Change duplicate fields only if duplicate detection ran.
-        if (duplicateResult) {
-          currentGrievance.possible_duplicate_ids =
-            duplicateResult.possible_duplicate_ids || [];
-
-          currentGrievance.duplicate_review_status =
-            duplicateResult.requires_human_review === true
-              ? "PENDING_REVIEW"
-              : "NOT_CHECKED";
-        }
+          reviewReasons.length > 0
+            ? [...new Set(reviewReasons)].join("|")
+            : null;
 
         // Citizen must confirm the updated draft again.
         currentGrievance.citizen_confirmed = false;
         currentGrievance.status = "DRAFT";
 
         await currentGrievance.save({ session });
+
+        let duplicateGroupId = currentGrievance.duplicate_group_id;
+
+        if (
+          duplicateResult?.requires_human_review === true &&
+          Array.isArray(duplicateResult.possible_duplicate_ids) &&
+          duplicateResult.possible_duplicate_ids.length > 0
+        ) {
+          const groupResult = await assignDuplicateGroup({
+            grievance_id: currentGrievance.grievance_id,
+            possible_duplicate_ids: duplicateResult.possible_duplicate_ids,
+            session,
+          });
+
+          if (groupResult.conflict === true) {
+            // Preserve any existing admin-reviewed group.
+            duplicateGroupId = currentGrievance.duplicate_group_id || null;
+          } else {
+            duplicateGroupId = groupResult.duplicate_group_id;
+            currentGrievance.duplicate_group_id = duplicateGroupId;
+          }
+        }
 
         await createAuditLog({
           actor_type: "AI_AGENT",
@@ -201,12 +245,12 @@ ${response}
             "The existing grievance was reprocessed using the citizen's clarification. Citizen confirmation is required again.",
           action_status: "SUCCESS",
           metadata: {
-            clarification_attempts:
-              currentGrievance.clarification_attempts,
+            clarification_attempts: currentGrievance.clarification_attempts,
             category_id: currentGrievance.category_id,
-            human_review_required: humanReviewRequired,
+            human_review_required: currentGrievance.human_review_required,
             rag_executed: Boolean(ragResult),
             duplicate_detection_executed: Boolean(duplicateResult),
+            duplicate_group_id: duplicateGroupId,
           },
           session,
         });
@@ -223,7 +267,7 @@ ${response}
       trace_id,
       status: updatedGrievance.status,
       citizen_confirmed: updatedGrievance.citizen_confirmed,
-      human_review_required: humanReviewRequired,
+      human_review_required: updatedGrievance.human_review_required,
       human_review_reason: updatedGrievance.human_review_reason,
       intake: intakeResult,
       classification: classificationResult,
@@ -241,15 +285,14 @@ ${response}
         agent_name: "GrievanceClarificationOrchestrator",
         trace_id,
         policy_result: policyResult?.policy_result || "NOT_APPLICABLE",
-        decision_summary:
-          "AI reprocessing of a clarified grievance failed.",
+        decision_summary: "AI reprocessing of a clarified grievance failed.",
         action_status: "FAILED",
         error_message: error.message,
       });
     } catch (auditError) {
       console.error(
         "Clarification failure audit could not be saved:",
-        auditError.message
+        auditError.message,
       );
     }
 

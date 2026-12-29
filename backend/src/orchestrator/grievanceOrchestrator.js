@@ -1,6 +1,8 @@
 const Grievance = require("../models/Grievance");
 
 const { createGrievanceDraft } = require("../services/grievanceService");
+const mongoose = require("mongoose");
+const { assignDuplicateGroup } = require("../services/duplicateGroupService");
 
 const { analyzeComplaint } = require("../agents/intakeAgent");
 const { classifyComplaint } = require("../agents/classificationAgent");
@@ -304,7 +306,49 @@ const processGrievanceDraftInternal = async (input) => {
     grievance.citizen_confirmed = false;
     grievance.status = "DRAFT";
 
-    await grievance.save();
+    // Persist grievance first, then update group membership atomically.
+    const session = await mongoose.startSession();
+
+    try {
+      await session.withTransaction(async () => {
+        await grievance.save({ session });
+
+        if (
+          duplicateResult?.requires_human_review === true &&
+          Array.isArray(duplicateResult.possible_duplicate_ids) &&
+          duplicateResult.possible_duplicate_ids.length > 0
+        ) {
+          const groupResult = await assignDuplicateGroup({
+            grievance_id,
+            possible_duplicate_ids: duplicateResult.possible_duplicate_ids,
+            session,
+          });
+
+          if (groupResult.conflict === true) {
+            grievance.duplicate_group_id = null;
+
+            grievance.human_review_required = true;
+
+            const existingReasons = (grievance.human_review_reason || "")
+              .split("|")
+              .map((reason) => reason.trim())
+              .filter(Boolean);
+
+            if (
+              !existingReasons.includes("POSSIBLE_DUPLICATES_REQUIRE_REVIEW")
+            ) {
+              existingReasons.push("POSSIBLE_DUPLICATES_REQUIRE_REVIEW");
+            }
+
+            grievance.human_review_reason = existingReasons.join("|");
+          } else {
+            grievance.duplicate_group_id = groupResult.duplicate_group_id;
+          }
+        }
+      });
+    } finally {
+      await session.endSession();
+    }
 
     // Step 10: Return complete orchestration result
     return {
