@@ -1,6 +1,6 @@
-
-import { useState } from "react";
-import { Link } from "react-router-dom";
+﻿import { useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
 import {
   ShieldCheck,
   UserRound,
@@ -23,17 +23,59 @@ const roles = [
 ];
 
 export default function Login() {
+  const navigate = useNavigate();
+  const { login } = useAuth();
+
   const [role, setRole] = useState("citizen");
   const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    setMessage(
-      "Login interface ready. Backend authentication will be connected later."
-    );
+    setMessage("");
+
+    if (role === "citizen") {
+      setMessage(
+        "Citizen login is not available yet. You can submit a grievance directly without logging in."
+      );
+      return;
+    }
+
+    try {
+      setIsSubmitting(true);
+
+      const authenticatedUser = await login(
+        email.trim(),
+        password
+      );
+
+      const selectedRole = role.toUpperCase();
+
+      if (authenticatedUser.role !== selectedRole) {
+        setMessage(
+          `This account belongs to the ${authenticatedUser.role.toLowerCase()} role. Please select the correct account type.`
+        );
+
+        return;
+      }
+
+      navigate(
+        authenticatedUser.role === "ADMIN" ? "/admin" : "/officer",
+        { replace: true }
+      );
+    } catch (error) {
+      setMessage(
+        error.response?.data?.message ||
+        error.response?.data?.errors?.[0]?.msg ||
+        error.message ||
+        "Login failed. Please try again."
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const selectedRole = roles.find((item) => item.id === role);
@@ -57,7 +99,7 @@ export default function Login() {
 
         <div className="login-left-content">
           <span className="login-eyebrow">
-            HACKFUSION 4.0 · DIGITAL INDIA
+            DIGITAL GOVERNANCE · CITIZEN SERVICES
           </span>
 
           <h1>
@@ -81,7 +123,7 @@ export default function Login() {
         </div>
 
         <div className="login-left-footer">
-          © 2026 NagrikAI · HackFusion 4.0 Prototype
+          © 2026 NagrikAI · Civic Grievance System
         </div>
       </div>
 
@@ -101,6 +143,7 @@ export default function Login() {
           <div className="role-selector">
             {roles.map((item) => {
               const Icon = item.icon;
+
               return (
                 <button
                   type="button"
@@ -131,7 +174,7 @@ export default function Login() {
                 <strong>{selectedRole.name} Login</strong>
                 <small>
                   {role === "citizen"
-                    ? "Access your citizen account"
+                    ? "Citizen grievance submission is open access"
                     : role === "officer"
                     ? "Access your officer workspace"
                     : "Access administration portal"}
@@ -149,6 +192,7 @@ export default function Login() {
               ) : (
                 <Mail size={19} />
               )}
+
               <input
                 type="text"
                 placeholder={
@@ -159,6 +203,7 @@ export default function Login() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
+                disabled={isSubmitting}
               />
             </div>
 
@@ -167,7 +212,9 @@ export default function Login() {
               <button
                 type="button"
                 onClick={() =>
-                  setMessage("Password recovery will be available after backend integration.")
+                  setMessage(
+                    "Password recovery is not currently available. Please contact your administrator."
+                  )
                 }
               >
                 Forgot password?
@@ -176,13 +223,16 @@ export default function Login() {
 
             <div className="login-input-wrap">
               <LockKeyhole size={19} />
+
               <input
                 type={showPassword ? "text" : "password"}
                 placeholder="Enter your password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
+                disabled={isSubmitting}
               />
+
               <button
                 type="button"
                 className="password-eye"
@@ -193,26 +243,26 @@ export default function Login() {
               </button>
             </div>
 
-            <button type="submit" className="login-submit">
-              Sign In <ArrowRight size={18} />
+            <button
+              type="submit"
+              className="login-submit"
+              disabled={isSubmitting}
+            >
+              {isSubmitting ? "Signing in..." : "Sign In"}
+              {!isSubmitting && <ArrowRight size={18} />}
             </button>
 
             {message && (
-              <div className="login-message">{message}</div>
+              <div className="login-message" role="alert">
+                {message}
+              </div>
             )}
           </form>
 
           {role === "citizen" && (
             <div className="login-register">
-              New to NagrikAI?
-              <button
-                type="button"
-                onClick={() =>
-                  setMessage("Citizen registration will be connected later.")
-                }
-              >
-                Create an account
-              </button>
+              Citizens can submit grievances without an account.
+              <Link to="/complaint">Register a complaint</Link>
             </div>
           )}
 
@@ -222,7 +272,7 @@ export default function Login() {
           </div>
 
           <div className="login-disclaimer">
-            Demonstration prototype · Synthetic data only
+            Secure access for authorized personnel
           </div>
         </div>
       </div>

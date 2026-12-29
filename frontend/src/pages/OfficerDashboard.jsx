@@ -1,986 +1,1466 @@
-
-import { useMemo, useState } from "react";
+﻿import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ShieldCheck, LayoutDashboard, ClipboardList, Copy,
-  Clock3, ShieldAlert, Activity, Settings, Search,
-  Filter, Eye, Bell, Menu, X, ChevronRight,
-  AlertTriangle, CheckCircle2, MapPin, UserCheck,
-  History, LockKeyhole, ArrowUpRight
+  Activity,
+  AlertTriangle,
+  ArrowRight,
+  Bell,
+  CheckCircle2,
+  ClipboardList,
+  Clock3,
+  FileCheck2,
+  FileText,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  RefreshCw,
+  ShieldCheck,
+  X,
+  XCircle,
 } from "lucide-react";
 
+import api from "../services/api";
+import { useAuth } from "../context/AuthContext";
 import "./OfficerDashboard.css";
 
-const CONFIDENCE_THRESHOLD = 70;
-
-const initialGrievances = [
-  {
-    id: "DEMO-001",
-    category: "Water Supply",
-    subject: "Irregular water supply in residential area",
-    location: "Sample locality, Nanded",
-    department: "Water Supply Department",
-    priority: "High",
-    status: "Pending",
-    sla: "Approaching",
-    confidence: 94,
-    sensitive: false,
-    identityHiding: false,
-    autoResolutionAllowed: true,
-    aiSummary: "Citizen reports irregular water supply. The complaint requires department review and verification.",
-    policyReason: "Category policy permits normal workflow, subject to citizen confirmation.",
-    submissionDate: "2026-12-16"
-  },
-  {
-    id: "DEMO-002",
-    category: "Public Safety",
-    subject: "Concern involving personal safety",
-    location: "Location withheld",
-    department: "Human Review",
-    priority: "High",
-    status: "Human Review",
-    sla: "Within SLA",
-    confidence: 88,
-    sensitive: true,
-    identityHiding: true,
-    autoResolutionAllowed: false,
-    aiSummary: "Potentially sensitive grievance. A designated human officer must review the complaint.",
-    policyReason: "Sensitive and identity-hiding policy flags require human review. Automatic closure is prohibited.",
-    submissionDate: "2026-12-17"
-  },
-  {
-    id: "DEMO-003",
-    category: "Road Maintenance",
-    subject: "Damaged road reported near a public area",
-    location: "Sample locality, Nanded",
-    department: "Public Works Department",
-    priority: "Medium",
-    status: "Under Review",
-    sla: "Overdue",
-    confidence: 91,
-    sensitive: false,
-    identityHiding: false,
-    autoResolutionAllowed: true,
-    aiSummary: "Road maintenance issue. Similar historical complaints may help the officer review this case.",
-    policyReason: "Normal policy workflow. SLA alert requires officer attention.",
-    submissionDate: "2026-12-10"
-  },
-  {
-    id: "DEMO-004",
-    category: "Sanitation",
-    subject: "Waste collection not completed",
-    location: "Sample locality, Nanded",
-    department: "Sanitation Department",
-    priority: "Low",
-    status: "Resolved",
-    sla: "Completed",
-    confidence: 96,
-    sensitive: false,
-    identityHiding: false,
-    autoResolutionAllowed: true,
-    aiSummary: "Routine sanitation complaint. Resolution recorded in the illustrative demo.",
-    policyReason: "No sensitive policy flag in this illustrative record.",
-    submissionDate: "2026-12-12"
-  }
-];
-
-const duplicateGroups = [
-  {
-    id: "GROUP-001",
-    category: "Water Supply",
-    count: 3,
-    location: "Sample locality, Nanded",
-    reason: "Similar complaint descriptions and broad location.",
-    records: ["DEMO-001", "DEMO-005", "DEMO-006"],
-    recommendation: "Officer should verify whether these reports describe the same incident."
-  },
-  {
-    id: "GROUP-002",
-    category: "Road Maintenance",
-    count: 2,
-    location: "Sample locality, Nanded",
-    reason: "Similar road damage descriptions.",
-    records: ["DEMO-003", "DEMO-007"],
-    recommendation: "Review both grievance records before creating a common incident group."
-  }
-];
-
-const initialAuditLogs = [
-  {
-    id: 1,
-    title: "Policy gate evaluated",
-    detail: "Sensitive case retained for human review.",
-    actor: "POLICY_SAFETY_AGENT",
-    time: "Demo event",
-    icon: ShieldCheck
-  },
-  {
-    id: 2,
-    title: "Duplicate candidates identified",
-    detail: "Potentially related records suggested for officer confirmation.",
-    actor: "DUPLICATE_AGENT",
-    time: "Demo event",
-    icon: Copy
-  },
-  {
-    id: 3,
-    title: "SLA alert generated",
-    detail: "A sample grievance was marked overdue.",
-    actor: "PREDICTIVE_INTELLIGENCE_AGENT",
-    time: "Demo event",
-    icon: Clock3
-  }
-];
-
-const navigation = [
+const NAV_ITEMS = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
-  { id: "grievances", label: "Grievance Queue", icon: ClipboardList },
-  { id: "duplicates", label: "Duplicate Groups", icon: Copy },
-  { id: "sla", label: "SLA & Escalations", icon: Clock3 },
-  { id: "policies", label: "Policy & Safety", icon: ShieldAlert },
-  { id: "audit", label: "Audit Logs", icon: History }
+  { id: "work-orders", label: "Work Orders", icon: ClipboardList },
+  { id: "reviews", label: "Resolution Reviews", icon: FileCheck2 },
+  { id: "sla", label: "SLA Alerts", icon: Bell },
+  { id: "policies", label: "Safety Policies", icon: ShieldCheck },
 ];
 
-// Always use the category policy flags.
-// Never rely on a hard-coded category name.
-function requiresHumanReview(grievance) {
-  return (
-    grievance.sensitive === true ||
-    grievance.identityHiding === true ||
-    grievance.autoResolutionAllowed === false ||
-    Number(grievance.confidence) < CONFIDENCE_THRESHOLD
-  );
-}
+const getErrorMessage = (error) =>
+  error?.response?.data?.message ||
+  error?.message ||
+  "Something went wrong. Please try again.";
 
-function StatusBadge({ status }) {
-  const className = status.toLowerCase().replace(/\s+/g, "-");
+const getId = (value) => {
+  if (!value) return "";
+  if (typeof value === "object") {
+    return String(value._id || value.id || "");
+  }
+  return String(value);
+};
 
-  return (
-    <span className={`off-status ${className}`}>
-      {status}
-    </span>
-  );
-}
+const formatDate = (value) => {
+  if (!value) return "Not available";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Not available";
+  return date.toLocaleString();
+};
 
-function PriorityBadge({ priority }) {
-  return (
-    <span className={`off-pill ${priority.toLowerCase()}`}>
-      {priority}
-    </span>
-  );
-}
+const formatStatus = (value) =>
+  String(value || "UNKNOWN").replaceAll("_", " ");
 
-function SlaBadge({ status }) {
-  return (
-    <span className={`off-sla ${status.toLowerCase().replace(/\s+/g, "-")}`}>
-      {status}
-    </span>
-  );
-}
+const statusClass = (value) =>
+  String(value || "").toLowerCase().replaceAll("_", "-");
+
+const priorityClass = (value) =>
+  String(value || "low").toLowerCase();
 
 export default function OfficerDashboard() {
+  const { user, logout } = useAuth();
+
   const [activeTab, setActiveTab] = useState("overview");
-  const [mobileOpen, setMobileOpen] = useState(false);
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("All");
-  const [priorityFilter, setPriorityFilter] = useState("All");
-  const [selectedGrievance, setSelectedGrievance] = useState(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  const [grievances, setGrievances] = useState(initialGrievances);
-  const [auditLogs, setAuditLogs] = useState(initialAuditLogs);
+  const [workOrders, setWorkOrders] = useState([]);
+  const [pendingReviews, setPendingReviews] = useState([]);
+  const [slaData, setSlaData] = useState(null);
+  const [slaHistory, setSlaHistory] = useState([]);
 
-  const filteredGrievances = useMemo(() => {
-    return grievances.filter((item) => {
-      const searchMatch = [
-        item.id,
-        item.category,
-        item.subject,
-        item.department
-      ].join(" ").toLowerCase().includes(search.toLowerCase());
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [successMessage, setSuccessMessage] = useState("");
+  const [busyAction, setBusyAction] = useState("");
 
-      const statusMatch =
-        statusFilter === "All" || item.status === statusFilter;
+  const [selectedWorkOrder, setSelectedWorkOrder] = useState(null);
+  const [selectedReview, setSelectedReview] = useState(null);
+  const [resolutionText, setResolutionText] = useState("");
+  const [reviewNote, setReviewNote] = useState("");
+  const [slaNote, setSlaNote] = useState("");
+  const [slaTarget, setSlaTarget] = useState(null);
 
-      const priorityMatch =
-        priorityFilter === "All" || item.priority === priorityFilter;
+  const [searchTerm, setSearchTerm] = useState("");
+  const [workOrderFilter, setWorkOrderFilter] = useState("ALL");
 
-      return searchMatch && statusMatch && priorityMatch;
-    });
-  }, [grievances, search, statusFilter, priorityFilter]);
-
-  const addAudit = (title, detail, actor) => {
-    setAuditLogs(previous => [
-      {
-        id: Date.now(),
-        title,
-        detail,
-        actor,
-        time: new Date().toLocaleString(),
-        icon: Activity
-      },
-      ...previous
-    ]);
-  };
-
-  // Only a human officer can resolve a grievance in this UI.
-  const changeStatus = (id, newStatus) => {
-    const grievance = grievances.find(g => g.id === id);
-
-    if (!grievance) return;
-
-    if (newStatus === "Resolved") {
-      if (grievance.status === "Resolved") return;
-
-      if (
-        requiresHumanReview(grievance) &&
-        grievance.status !== "Under Review"
-      ) {
-        addAudit(
-          "Resolution requires human review",
-          `${id} must first be reviewed by a human officer.`,
-          "POLICY_SAFETY_AGENT"
-        );
-
-        return;
-      }
+  const loadDashboard = useCallback(async (silent = false) => {
+    if (silent) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
     }
 
-    setGrievances(previous =>
-      previous.map(g =>
-        g.id === id
-          ? {
-              ...g,
-              status: newStatus,
-              sla: newStatus === "Resolved" ? "Completed" : g.sla
-            }
-          : g
-      )
-    );
+    setError("");
 
-    addAudit(
-      newStatus === "Resolved"
-        ? "Human officer resolved grievance"
-        : "Grievance moved to human review",
-      `${id} status changed to ${newStatus}.`,
-      "HUMAN_OFFICER"
-    );
+    const results = await Promise.allSettled([
+      api.get("/officer/work-orders"),
+      api.get("/resolution-review/pending"),
+      api.get("/sla/alerts"),
+      api.get("/sla/alerts/history"),
+    ]);
 
-    setSelectedGrievance(previous =>
-      previous?.id === id
-        ? {
-            ...previous,
-            status: newStatus,
-            sla: newStatus === "Resolved" ? "Completed" : previous.sla
-          }
-        : previous
-    );
+    const [workResult, reviewResult, slaResult, historyResult] = results;
+    const failures = [];
+
+    if (workResult.status === "fulfilled") {
+      setWorkOrders(workResult.value.data?.work_orders || []);
+    } else {
+      failures.push(`Work Orders: ${getErrorMessage(workResult.reason)}`);
+    }
+
+    if (reviewResult.status === "fulfilled") {
+      setPendingReviews(
+        reviewResult.value.data?.pending_resolutions || []
+      );
+    } else {
+      failures.push(`Resolution Reviews: ${getErrorMessage(reviewResult.reason)}`);
+    }
+
+    if (slaResult.status === "fulfilled") {
+      setSlaData(slaResult.value.data?.data || null);
+    } else {
+      failures.push(`SLA Alerts: ${getErrorMessage(slaResult.reason)}`);
+    }
+
+    if (historyResult.status === "fulfilled") {
+      setSlaHistory(
+        historyResult.value.data?.data?.alerts || []
+      );
+    } else {
+      failures.push(`SLA History: ${getErrorMessage(historyResult.reason)}`);
+    }
+
+    if (failures.length) {
+      setError(failures.join(" | "));
+    }
+
+    setLoading(false);
+    setRefreshing(false);
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadDashboard();
+    }, 0);
+
+    return () => window.clearTimeout(timer);
+  }, [loadDashboard]);
+
+  const notifySuccess = (message) => {
+    setSuccessMessage(message);
+    setActionError("");
+    window.setTimeout(() => setSuccessMessage(""), 3500);
   };
 
-  const navigateTab = tab => {
-    setActiveTab(tab);
-    setMobileOpen(false);
-    setSearch("");
-    setStatusFilter("All");
-    setPriorityFilter("All");
+  const runAction = async (key, action, successText) => {
+    setBusyAction(key);
+    setActionError("");
+    setSuccessMessage("");
+
+    try {
+      await action();
+      notifySuccess(successText);
+      await loadDashboard(true);
+      return true;
+    } catch (err) {
+      setActionError(getErrorMessage(err));
+      return false;
+    } finally {
+      setBusyAction("");
+    }
   };
 
-  const pageTitles = {
-    overview: "Dashboard Overview",
-    grievances: "Grievance Management",
-    duplicates: "Duplicate Detection",
-    sla: "SLA & Escalation Monitoring",
-    policies: "Policy & Safety Center",
-    audit: "AI Audit Logs"
-  };
+  const currentUserId = getId(user?.id || user?._id);
 
-  const openGrievance = grievance => {
-    setSelectedGrievance(grievance);
-  };
+  const isAssignedToCurrentUser = (workOrder) =>
+    getId(workOrder?.assigned_officer) === currentUserId;
+
+  const isOwnReview = (review) =>
+    getId(review?.resolution_submitted_by) === currentUserId;
+
+  const ownWorkOrders = workOrders.filter(isAssignedToCurrentUser);
+
+  const filteredWorkOrders = useMemo(() => {
+    const query = searchTerm.trim().toLowerCase();
+
+    return workOrders.filter((item) => {
+      const matchesStatus =
+        workOrderFilter === "ALL" ||
+        item.status === workOrderFilter;
+
+      const matchesSearch =
+        !query ||
+        [
+          item.work_order_id,
+          item.grievance?.grievance_id,
+          item.grievance?.subcategory,
+          item.department_name,
+          item.task_description,
+        ]
+          .filter(Boolean)
+          .some((value) =>
+            String(value).toLowerCase().includes(query)
+          );
+
+      return matchesStatus && matchesSearch;
+    });
+  }, [workOrders, searchTerm, workOrderFilter]);
+
+  const slaAlerts = slaData?.alerts || [];
+  const slaSummary = slaData?.summary || {};
+
+  const activePersistentAlerts = slaHistory.filter(
+    (item) => item.status === "ACTIVE"
+  );
 
   const stats = [
     {
-      title: "Total Grievances",
-      value: grievances.length,
-      description: "Illustrative records",
+      label: "Department Work Orders",
+      value: workOrders.length,
+      note: "Current page records",
       icon: ClipboardList,
-      color: "blue"
+      color: "blue",
     },
     {
-      title: "Pending Review",
-      value: grievances.filter(g =>
-        ["Pending", "Under Review", "Human Review"].includes(g.status)
-      ).length,
-      description: "Require attention",
-      icon: Clock3,
-      color: "orange"
+      label: "Assigned to Me",
+      value: ownWorkOrders.length,
+      note: "Your assigned work orders",
+      icon: Activity,
+      color: "green",
     },
     {
-      title: "Resolved",
-      value: grievances.filter(g => g.status === "Resolved").length,
-      description: "Demo status only",
-      icon: CheckCircle2,
-      color: "green"
+      label: "Pending Reviews",
+      value: pendingReviews.length,
+      note: "Awaiting human review",
+      icon: FileCheck2,
+      color: "orange",
     },
     {
-      title: "SLA Alerts",
-      value: grievances.filter(g =>
-        ["Overdue", "Approaching"].includes(g.sla)
-      ).length,
-      description: "Need officer attention",
+      label: "Overdue Grievances",
+      value: slaSummary.overdue || 0,
+      note: "Current department SLA",
       icon: AlertTriangle,
-      color: "red"
-    }
+      color: "red",
+    },
   ];
 
-  const renderQueue = (limit = null) => {
-    const records = limit
-      ? filteredGrievances.slice(0, limit)
-      : filteredGrievances;
+  const handleWorkOrderAction = async (workOrder, action) => {
+    const id = workOrder.work_order_id;
 
-    return (
-      <div className="off-card">
-        <div className="off-card-heading">
-          <div>
-            <h3>Grievance Queue</h3>
-            <p>Review and manage submitted demo records.</p>
-          </div>
+    const endpoints = {
+      accept: `/officer/work-orders/${id}/accept`,
+      start: `/officer/work-orders/${id}/start`,
+    };
 
-          {limit && (
-            <button
-              className="off-text-button"
-              onClick={() => navigateTab("grievances")}
-            >
-              View all <ChevronRight size={15} />
-            </button>
-          )}
-        </div>
+    const successMessages = {
+      accept: "Work order accepted successfully.",
+      start: "Work order moved to In Progress.",
+    };
 
-        {!limit && (
-          <div className="off-toolbar">
-            <div className="off-search">
-              <Search size={16} />
-              <input
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-                placeholder="Search ID, category or subject..."
-              />
-            </div>
-
-            <div className="off-filter">
-              <Filter size={15} />
-              <select
-                value={statusFilter}
-                onChange={e => setStatusFilter(e.target.value)}
-              >
-                <option value="All">All statuses</option>
-                <option value="Pending">Pending</option>
-                <option value="Under Review">Under Review</option>
-                <option value="Human Review">Human Review</option>
-                <option value="Resolved">Resolved</option>
-              </select>
-            </div>
-
-            <div className="off-filter">
-              <select
-                value={priorityFilter}
-                onChange={e => setPriorityFilter(e.target.value)}
-              >
-                <option value="All">All priorities</option>
-                <option value="High">High</option>
-                <option value="Medium">Medium</option>
-                <option value="Low">Low</option>
-              </select>
-            </div>
-          </div>
-        )}
-
-        <div className="off-table-wrap">
-          <table className="off-table">
-            <thead>
-              <tr>
-                <th>REFERENCE ID</th>
-                <th>CATEGORY</th>
-                <th>PRIORITY</th>
-                <th>STATUS</th>
-                <th>SLA</th>
-                <th>ACTION</th>
-              </tr>
-            </thead>
-
-            <tbody>
-              {records.length > 0 ? (
-                records.map(item => (
-                  <tr key={item.id}>
-                    <td className="off-id">{item.id}</td>
-                    <td>{item.category}</td>
-                    <td><PriorityBadge priority={item.priority} /></td>
-                    <td><StatusBadge status={item.status} /></td>
-                    <td><SlaBadge status={item.sla} /></td>
-                    <td>
-                      <button
-                        className="off-icon-button"
-                        title="View grievance"
-                        onClick={() => openGrievance(item)}
-                      >
-                        <Eye size={15} />
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              ) : (
-                <tr>
-                  <td colSpan="6" className="off-empty">
-                    No matching grievances found.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        <p className="off-demo-footnote">
-          Illustrative frontend records. Actual backend integration is pending.
-        </p>
-      </div>
+    const success = await runAction(
+      `${action}-${id}`,
+      () => api.patch(endpoints[action]),
+      successMessages[action]
     );
+
+    if (success) setSelectedWorkOrder(null);
   };
 
-  const renderOverview = () => (
-    <>
-      <div className="off-stats-grid">
-        {stats.map(stat => {
-          const Icon = stat.icon;
+  const submitResolution = async () => {
+    if (!selectedWorkOrder) return;
 
-          return (
-            <div className="off-stat-card" key={stat.title}>
-              <div className={`off-stat-icon ${stat.color}`}>
-                <Icon size={21} />
-              </div>
-              <div>
-                <p>{stat.title}</p>
-                <h2>{stat.value}</h2>
-                <span>{stat.description}</span>
-              </div>
-              <ArrowUpRight className="off-stat-arrow" size={17} />
-            </div>
-          );
-        })}
-      </div>
+    const value = resolutionText.trim();
 
-      <div className="off-overview-grid">
-        <div>{renderQueue(4)}</div>
+    if (value.length < 10 || value.length > 2000) {
+      setActionError("Resolution must contain 10 to 2000 characters.");
+      return;
+    }
 
-        <div className="off-card off-alert-card">
-          <div className="off-card-heading">
-            <div>
-              <h3>Attention Required</h3>
-              <p>Alerts from illustrative records.</p>
-            </div>
-            <Bell size={19} />
-          </div>
+    const id = selectedWorkOrder.work_order_id;
 
-          {grievances.some(g => g.sla === "Overdue") && (
-            <div className="off-alert-item red-alert">
-              <AlertTriangle size={19} />
-              <div>
-                <strong>Overdue SLA</strong>
-                <p>
-                  {grievances.filter(g => g.sla === "Overdue").length}
-                  {" "}sample grievance(s) need attention.
-                </p>
-              </div>
-            </div>
-          )}
-
-          {grievances.some(requiresHumanReview) && (
-            <div className="off-alert-item yellow-alert">
-              <ShieldAlert size={19} />
-              <div>
-                <strong>Human Review Required</strong>
-                <p>Sensitive, identity-hiding or uncertain cases need human review.</p>
-              </div>
-            </div>
-          )}
-
-          <div className="off-alert-item blue-alert">
-            <Copy size={19} />
-            <div>
-              <strong>Possible Duplicates</strong>
-              <p>{duplicateGroups.length} illustrative groups await verification.</p>
-            </div>
-          </div>
-
-          <button
-            className="off-text-button"
-            onClick={() => navigateTab("sla")}
-          >
-            Review alerts <ChevronRight size={15} />
-          </button>
-        </div>
-      </div>
-    </>
-  );
-
-  const renderDuplicates = () => (
-    <>
-      <div className="off-policy-banner">
-        <Copy size={23} />
-        <div>
-          <strong>Duplicate suggestions are not automatic merges.</strong>
-          <p>
-            Each grievance keeps its own reference number and status history.
-            Officers must verify suggested incident groups.
-          </p>
-        </div>
-      </div>
-
-      <div className="off-duplicate-grid">
-        {duplicateGroups.map(group => (
-          <div className="off-card" key={group.id}>
-            <div className="off-card-heading">
-              <div>
-                <span className="off-group-id">{group.id}</span>
-                <h3>{group.category}</h3>
-              </div>
-              <span className="off-count">{group.count} candidate records</span>
-            </div>
-
-            <p className="off-muted">{group.reason}</p>
-
-            <div className="off-detail-line">
-              <MapPin size={15} /> {group.location}
-            </div>
-
-            <div className="off-detail-line">
-              <ClipboardList size={15} /> {group.records.join(" · ")}
-            </div>
-
-            <div className="off-warning-note">
-              <strong>Officer recommendation</strong>
-              <p>{group.recommendation}</p>
-            </div>
-          </div>
-        ))}
-      </div>
-    </>
-  );
-
-  const renderSla = () => {
-    const alerts = grievances.filter(g =>
-      ["Overdue", "Approaching"].includes(g.sla)
+    const success = await runAction(
+      `resolution-${id}`,
+      () =>
+        api.patch(
+          `/officer/work-orders/${id}/submit-resolution`,
+          { resolution_text: value }
+        ),
+      "Resolution submitted for human review."
     );
 
-    return (
-      <>
-        <div className="off-policy-banner">
-          <Clock3 size={23} />
-          <div>
-            <strong>Demo SLA monitoring</strong>
-            <p>
-              Actual SLA must be calculated using sla_days and submission_date
-              from the supplied CSV datasets. These are illustrative deadlines.
-            </p>
-          </div>
-        </div>
-
-        <div className="off-card">
-          <div className="off-card-heading">
-            <div>
-              <h3>Escalation Alerts</h3>
-              <p>Sample cases needing officer attention.</p>
-            </div>
-            <AlertTriangle size={20} />
-          </div>
-
-          <div className="off-table-wrap">
-            <table className="off-table">
-              <thead>
-                <tr>
-                  <th>REFERENCE</th>
-                  <th>CATEGORY</th>
-                  <th>SUBMISSION DATE</th>
-                  <th>DEPARTMENT</th>
-                  <th>SLA STATUS</th>
-                  <th>ACTION</th>
-                </tr>
-              </thead>
-              <tbody>
-                {alerts.length ? alerts.map(item => (
-                  <tr key={item.id}>
-                    <td className="off-id">{item.id}</td>
-                    <td>{item.category}</td>
-                    <td>{item.submissionDate}</td>
-                    <td>{item.department}</td>
-                    <td><SlaBadge status={item.sla} /></td>
-                    <td>
-                      <button
-                        className="off-icon-button"
-                        onClick={() => openGrievance(item)}
-                      >
-                        <Eye size={15} />
-                      </button>
-                    </td>
-                  </tr>
-                )) : (
-                  <tr>
-                    <td colSpan="6" className="off-empty">
-                      No active SLA alerts.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </>
-    );
+    if (success) {
+      setSelectedWorkOrder(null);
+      setResolutionText("");
+    }
   };
 
-  const renderPolicies = () => (
-    <>
-      <div className="off-policy-banner">
-        <LockKeyhole size={23} />
-        <div>
-          <strong>Safety-first grievance processing</strong>
-          <p>
-            Category Master CSV is the source of truth.
-            Always read Sensitive, Identity-Hiding and Auto-Resolution-Allowed flags.
-          </p>
-        </div>
-      </div>
+  const reviewResolution = async (review, decision) => {
+    const note = reviewNote.trim();
 
-      <div className="off-card">
-        <div className="off-card-heading">
-          <div>
-            <h3>Policy Rules</h3>
-            <p>Mandatory safety checks.</p>
-          </div>
-          <ShieldCheck size={20} />
-        </div>
+    if (decision === "reject" && (note.length < 10 || note.length > 1000)) {
+      setActionError("Rejection note must contain 10 to 1000 characters.");
+      return;
+    }
 
-        {[
-          ["Sensitive grievance handling", "Sensitive cases must always remain in human review."],
-          ["Identity-hiding protection", "Identity-hiding flags must be respected."],
-          ["No AI automatic closure", "AI must never auto-close sensitive grievances."],
-          ["No automatic rejection", "AI cannot automatically reject a grievance or determine legal liability."],
-          ["Duplicate preservation", "Never silently merge records. Preserve individual grievance IDs."],
-          ["Human oversight", "Sensitive, uncertain and low-confidence cases need human review."]
-        ].map(([title, description]) => (
-          <div className="off-policy-row" key={title}>
-            <div>
-              <strong>{title}</strong>
-              <p>{description}</p>
-            </div>
-            <div className="off-policy-flags">
-              <span className="flag-active">
-                <ShieldCheck size={11} /> Mandatory
-              </span>
-            </div>
-          </div>
-        ))}
-      </div>
-    </>
-  );
+    if (note.length > 1000) {
+      setActionError("Review note cannot exceed 1000 characters.");
+      return;
+    }
 
-  const renderAudit = () => (
-    <div className="off-card">
-      <div className="off-card-heading">
-        <div>
-          <h3>Activity & Audit History</h3>
-          <p>Actions performed in this frontend demo session.</p>
-        </div>
-        <Activity size={20} />
-      </div>
+    const id = review.grievance_id;
+    const endpoint = `/resolution-review/${id}/${decision}`;
 
-      {auditLogs.map(log => {
-        const Icon = log.icon;
+    const success = await runAction(
+      `${decision}-${id}`,
+      () =>
+        api.patch(
+          endpoint,
+          note ? { review_note: note } : {}
+        ),
+      decision === "approve"
+        ? "Resolution approved. Grievance marked resolved."
+        : "Resolution rejected and returned for correction."
+    );
 
-        return (
-          <div className="off-audit-row" key={log.id}>
-            <div className="off-audit-icon">
-              <Icon size={18} />
-            </div>
-            <div>
-              <strong>{log.title}</strong>
-              <p>{log.detail}</p>
-              <span>{log.actor} · {log.time}</span>
-            </div>
-          </div>
-        );
-      })}
+    if (success) {
+      setSelectedReview(null);
+      setReviewNote("");
+    }
+  };
 
-      <p className="off-demo-footnote">
-        Local UI audit events only. Persistent backend audit logging
-        and Langfuse/LangSmith traces are not connected yet.
-      </p>
-    </div>
-  );
+  const updateSLAStatus = async (alert, action) => {
+    const note = slaNote.trim();
+
+    if (action === "resolve" && (note.length < 1 || note.length > 1000)) {
+      setActionError("Resolution note is required (maximum 1000 characters).");
+      return;
+    }
+
+    const endpoint = `/sla/alerts/${alert._id}/${action}`;
+
+    const success = await runAction(
+      `${action}-${alert._id}`,
+      () =>
+        action === "resolve"
+          ? api.patch(endpoint, { resolution_note: note })
+          : api.patch(endpoint),
+      action === "resolve"
+        ? "SLA alert resolved."
+        : "SLA alert acknowledged."
+    );
+
+    if (success) {
+      setSlaTarget(null);
+      setSlaNote("");
+    }
+  };
+
+  const pageTitle = {
+    overview: "Officer Overview",
+    "work-orders": "Department Work Orders",
+    reviews: "Resolution Reviews",
+    sla: "SLA Alerts",
+    policies: "Safety & Policy Controls",
+  }[activeTab];
+
+  const closeSidebar = () => setSidebarOpen(false);
+
+  const openWorkOrder = (item) => {
+    setSelectedWorkOrder(item);
+    setResolutionText("");
+    setActionError("");
+  };
 
   return (
     <div className="officer-app">
-
-      {mobileOpen && (
-        <div
-          className="off-mobile-overlay"
-          onClick={() => setMobileOpen(false)}
-        />
-      )}
-
-      <aside className={`off-sidebar ${mobileOpen ? "mobile-open" : ""}`}>
+      <aside className={`off-sidebar ${sidebarOpen ? "mobile-open" : ""}`}>
         <div className="off-brand">
           <div className="off-brand-icon">
-            <ShieldCheck size={25} />
+            <ShieldCheck size={23} />
           </div>
           <div>
             <strong>NagrikAI</strong>
-            <small>OFFICER PORTAL</small>
+            <small>OFFICER WORKSPACE</small>
           </div>
           <button
             className="off-close-menu"
-            onClick={() => setMobileOpen(false)}
-            aria-label="Close menu"
+            onClick={closeSidebar}
+            aria-label="Close navigation"
           >
             <X size={20} />
           </button>
         </div>
 
-        <div className="off-nav-label">WORKSPACE</div>
+        <div className="off-nav-label">DEPARTMENT WORKSPACE</div>
 
         <nav className="off-nav">
-          {navigation.map(item => {
+          {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
+            const count =
+              item.id === "reviews"
+                ? pendingReviews.length
+                : item.id === "sla"
+                  ? activePersistentAlerts.length
+                  : null;
 
             return (
               <button
                 key={item.id}
                 className={activeTab === item.id ? "active" : ""}
-                onClick={() => navigateTab(item.id)}
+                onClick={() => {
+                  setActiveTab(item.id);
+                  closeSidebar();
+                }}
               >
                 <Icon size={17} />
-                {item.label}
-
-                {item.id === "grievances" && (
-                  <span className="off-nav-count">{grievances.length}</span>
+                <span>{item.label}</span>
+                {count > 0 && (
+                  <span className="off-nav-count">{count}</span>
                 )}
               </button>
             );
           })}
         </nav>
 
-        <div className="off-nav-label">SYSTEM</div>
-
-        <nav className="off-nav">
-          <button onClick={() => navigateTab("policies")}>
-            <Settings size={17} /> System Policies
-          </button>
-        </nav>
-
         <div className="off-sidebar-bottom">
-          <div className="off-demo-profile">
+          <div className="off-profile-summary">
             <div className="off-profile-avatar">
-              <UserCheck size={19} />
+              {(user?.name || "O").charAt(0).toUpperCase()}
             </div>
             <div>
-              <strong>Demo Officer</strong>
-              <small>Administrative View</small>
+              <strong>{user?.name || "Officer"}</strong>
+              <small>{user?.email || "Officer account"}</small>
             </div>
           </div>
 
           <div className="off-sidebar-note">
             <ShieldCheck size={14} />
-            Synthetic demonstration data
+            <span>Authenticated officer session</span>
           </div>
         </div>
       </aside>
+
+      {sidebarOpen && (
+        <div
+          className="off-mobile-overlay"
+          onClick={closeSidebar}
+          role="presentation"
+        />
+      )}
 
       <main className="off-main">
         <header className="off-topbar">
           <div className="off-breadcrumb">
             <button
               className="off-menu-button"
-              onClick={() => setMobileOpen(true)}
-              aria-label="Open menu"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Open navigation"
             >
               <Menu size={21} />
             </button>
-            <span>Portal</span>
-            <ChevronRight size={14} />
-            <strong>{pageTitles[activeTab]}</strong>
+            <span>Officer Workspace</span>
+            <ArrowRight size={13} />
+            <strong>{pageTitle}</strong>
           </div>
 
           <div className="off-topbar-right">
+            <button
+              className="off-icon-button"
+              onClick={() => loadDashboard(true)}
+              disabled={refreshing}
+              title="Refresh dashboard"
+            >
+              <RefreshCw size={15} className={refreshing ? "animate-spin" : ""} />
+            </button>
             <div className="off-live-label">
-              <span /> DEMO ENVIRONMENT
+              <span />
+              BACKEND CONNECTED
             </div>
-            <div className="off-top-avatar">DO</div>
+            <div className="off-top-avatar">
+              {(user?.name || "O").charAt(0).toUpperCase()}
+            </div>
+            <button
+              className="off-icon-button"
+              onClick={logout}
+              title="Logout"
+            >
+              <LogOut size={15} />
+            </button>
           </div>
         </header>
 
         <div className="off-content">
-          <div className="off-page-heading">
-            <div>
-              <h1>{pageTitles[activeTab]}</h1>
-              <p>
-                Monitor grievances, review AI recommendations and ensure
-                policy-compliant human oversight.
-              </p>
+          {error && (
+            <div className="off-policy-banner">
+              <AlertTriangle size={20} />
+              <div>
+                <strong>Some dashboard data could not be loaded</strong>
+                <p>{error}</p>
+                <button className="off-text-button" onClick={() => loadDashboard()}>
+                  Retry loading
+                </button>
+              </div>
             </div>
-            <span className="off-demo-badge">
-              HACKFUSION 4.0 · DEMO
-            </span>
-          </div>
+          )}
 
-          {activeTab === "overview" && renderOverview()}
-          {activeTab === "grievances" && renderQueue()}
-          {activeTab === "duplicates" && renderDuplicates()}
-          {activeTab === "sla" && renderSla()}
-          {activeTab === "policies" && renderPolicies()}
-          {activeTab === "audit" && renderAudit()}
+          {actionError && (
+            <div className="off-policy-banner">
+              <AlertTriangle size={19} />
+              <div>
+                <strong>Action could not be completed</strong>
+                <p>{actionError}</p>
+                <button
+                  className="off-text-button"
+                  onClick={() => setActionError("")}
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+
+          {successMessage && (
+            <div className="off-alert-item blue-alert">
+              <CheckCircle2 size={18} />
+              <div>
+                <strong>{successMessage}</strong>
+              </div>
+            </div>
+          )}
+
+          {loading ? (
+            <div className="off-empty-state">
+              <RefreshCw size={28} />
+              <h3>Loading officer workspace</h3>
+              <p>Retrieving department work orders, reviews and SLA information.</p>
+            </div>
+          ) : (
+            <>
+              {activeTab === "overview" && (
+                <>
+                  <div className="off-page-heading">
+                    <div>
+                      <h1>Officer Overview</h1>
+                      <p>
+                        Department operations and assigned work at a glance.
+                      </p>
+                    </div>
+                    <button
+                      className="off-text-button"
+                      onClick={() => loadDashboard(true)}
+                    >
+                      <RefreshCw size={14} /> Refresh data
+                    </button>
+                  </div>
+
+                  <div className="off-stats-grid">
+                    {stats.map((stat) => {
+                      const Icon = stat.icon;
+                      return (
+                        <div className="off-stat-card" key={stat.label}>
+                          <div className={`off-stat-icon ${stat.color}`}>
+                            <Icon size={20} />
+                          </div>
+                          <div>
+                            <p>{stat.label}</p>
+                            <h2>{stat.value}</h2>
+                            <span>{stat.note}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="off-overview-grid">
+                    <section className="off-card">
+                      <div className="off-card-heading">
+                        <div>
+                          <h3>Recent Department Work Orders</h3>
+                          <p>Latest records returned by the backend</p>
+                        </div>
+                        <button
+                          className="off-text-button"
+                          onClick={() => setActiveTab("work-orders")}
+                        >
+                          View all <ArrowRight size={13} />
+                        </button>
+                      </div>
+
+                      <div className="off-table-wrap">
+                        <table className="off-table">
+                          <thead>
+                            <tr>
+                              <th>WORK ORDER</th>
+                              <th>GRIEVANCE</th>
+                              <th>PRIORITY</th>
+                              <th>STATUS</th>
+                              <th />
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {workOrders.slice(0, 6).map((item) => (
+                              <tr key={item.work_order_id}>
+                                <td className="off-id">{item.work_order_id}</td>
+                                <td>{item.grievance?.grievance_id || "—"}</td>
+                                <td>
+                                  <span className={`off-pill ${priorityClass(item.priority)}`}>
+                                    {item.priority || "—"}
+                                  </span>
+                                </td>
+                                <td>
+                                  <span className={`off-status ${statusClass(item.status)}`}>
+                                    {formatStatus(item.status)}
+                                  </span>
+                                </td>
+                                <td>
+                                  <button
+                                    className="off-icon-button"
+                                    onClick={() => openWorkOrder(item)}
+                                    title="View work order"
+                                  >
+                                    <FileText size={14} />
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                            {!workOrders.length && (
+                              <tr>
+                                <td colSpan="5" className="off-empty">
+                                  No department work orders found.
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </section>
+
+                    <section className="off-card off-alert-card">
+                      <div className="off-card-heading">
+                        <div>
+                          <h3>SLA Summary</h3>
+                          <p>Current department monitoring</p>
+                        </div>
+                        <Clock3 size={19} />
+                      </div>
+
+                      {[
+                        ["Overdue", slaSummary.overdue || 0, "red-alert"],
+                        ["Due Today", slaSummary.due_today || 0, "yellow-alert"],
+                        ["Due Soon", slaSummary.due_soon || 0, "yellow-alert"],
+                        ["Within SLA", slaSummary.within_sla || 0, "blue-alert"],
+                      ].map(([label, count, color]) => (
+                        <div className={`off-alert-item ${color}`} key={label}>
+                          <AlertTriangle size={16} />
+                          <div>
+                            <strong>{label}: {count}</strong>
+                            <p>Grievances in this SLA category</p>
+                          </div>
+                        </div>
+                      ))}
+
+                      <button
+                        className="off-text-button"
+                        onClick={() => setActiveTab("sla")}
+                      >
+                        Open SLA alerts <ArrowRight size={13} />
+                      </button>
+                    </section>
+                  </div>
+                </>
+              )}
+
+              {activeTab === "work-orders" && (
+                <>
+                  <div className="off-page-heading">
+                    <div>
+                      <h1>Department Work Orders</h1>
+                      <p>
+                        Review and process work orders assigned to your department.
+                        Actions are validated by the backend.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="off-toolbar">
+                    <div className="off-search">
+                      <FileText size={16} />
+                      <input
+                        value={searchTerm}
+                        onChange={(event) => setSearchTerm(event.target.value)}
+                        placeholder="Search work order, grievance or category..."
+                      />
+                    </div>
+                    <div className="off-filter">
+                      <select
+                        value={workOrderFilter}
+                        onChange={(event) => setWorkOrderFilter(event.target.value)}
+                      >
+                        <option value="ALL">All statuses</option>
+                        <option value="CREATED">Created</option>
+                        <option value="ACCEPTED">Accepted</option>
+                        <option value="IN_PROGRESS">In Progress</option>
+                        <option value="COMPLETED">Completed</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <section className="off-card">
+                    <div className="off-card-heading">
+                      <div>
+                        <h3>Work Order Queue</h3>
+                        <p>{filteredWorkOrders.length} records in the current result</p>
+                      </div>
+                    </div>
+
+                    <div className="off-table-wrap">
+                      <table className="off-table">
+                        <thead>
+                          <tr>
+                            <th>WORK ORDER</th>
+                            <th>GRIEVANCE</th>
+                            <th>CATEGORY</th>
+                            <th>PRIORITY</th>
+                            <th>STATUS</th>
+                            <th>ASSIGNED TO ME</th>
+                            <th>DUE DATE</th>
+                            <th>ACTION</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredWorkOrders.map((item) => (
+                            <tr key={item.work_order_id}>
+                              <td className="off-id">{item.work_order_id}</td>
+                              <td>{item.grievance?.grievance_id || "—"}</td>
+                              <td>{item.grievance?.subcategory || "—"}</td>
+                              <td>
+                                <span className={`off-pill ${priorityClass(item.priority)}`}>
+                                  {item.priority || "—"}
+                                </span>
+                              </td>
+                              <td>
+                                <span className={`off-status ${statusClass(item.status)}`}>
+                                  {formatStatus(item.status)}
+                                </span>
+                              </td>
+                              <td>{isAssignedToCurrentUser(item) ? "Yes" : "No"}</td>
+                              <td>{formatDate(item.due_date)}</td>
+                              <td>
+                                <button
+                                  className="off-icon-button"
+                                  onClick={() => openWorkOrder(item)}
+                                  title="View and process"
+                                >
+                                  <ArrowRight size={14} />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                          {!filteredWorkOrders.length && (
+                            <tr>
+                              <td colSpan="8" className="off-empty">
+                                No matching work orders found.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                </>
+              )}
+
+              {activeTab === "reviews" && (
+                <>
+                  <div className="off-page-heading">
+                    <div>
+                      <h1>Resolution Reviews</h1>
+                      <p>
+                        Review submitted resolution proposals. Officers cannot
+                        approve or reject their own submissions.
+                      </p>
+                    </div>
+                  </div>
+
+                  <section className="off-card">
+                    <div className="off-card-heading">
+                      <div>
+                        <h3>Pending Human Review</h3>
+                        <p>{pendingReviews.length} pending resolution(s)</p>
+                      </div>
+                    </div>
+
+                    <div className="off-table-wrap">
+                      <table className="off-table">
+                        <thead>
+                          <tr>
+                            <th>GRIEVANCE</th>
+                            <th>CATEGORY</th>
+                            <th>PRIORITY</th>
+                            <th>SUBMITTED</th>
+                            <th>REVIEW STATUS</th>
+                            <th>ACTION</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {pendingReviews.map((review) => (
+                            <tr key={review.grievance_id}>
+                              <td className="off-id">{review.grievance_id}</td>
+                              <td>{review.subcategory || review.category_id || "—"}</td>
+                              <td>
+                                <span className={`off-pill ${priorityClass(review.priority)}`}>
+                                  {review.priority || "—"}
+                                </span>
+                              </td>
+                              <td>{formatDate(review.resolution_submitted_at)}</td>
+                              <td>
+                                <span className="off-status pending">
+                                  {formatStatus(review.resolution_status)}
+                                </span>
+                              </td>
+                              <td>
+                                <button
+                                  className="off-icon-button"
+                                  onClick={() => {
+                                    setSelectedReview(review);
+                                    setReviewNote("");
+                                    setActionError("");
+                                  }}
+                                  title="Review resolution"
+                                >
+                                  <FileCheck2 size={14} />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                          {!pendingReviews.length && (
+                            <tr>
+                              <td colSpan="6" className="off-empty">
+                                No pending resolution reviews.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                </>
+              )}
+
+              {activeTab === "sla" && (
+                <>
+                  <div className="off-page-heading">
+                    <div>
+                      <h1>SLA Alerts</h1>
+                      <p>
+                        Current SLA monitoring and persistent alert lifecycle
+                        for your department.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="off-stats-grid">
+                    {[
+                      ["Overdue", slaSummary.overdue || 0, "red"],
+                      ["Due Today", slaSummary.due_today || 0, "orange"],
+                      ["Due Soon", slaSummary.due_soon || 0, "orange"],
+                      ["Active Persistent Alerts", activePersistentAlerts.length, "blue"],
+                    ].map(([label, value, color]) => (
+                      <div className="off-stat-card" key={label}>
+                        <div className={`off-stat-icon ${color}`}>
+                          <AlertTriangle size={20} />
+                        </div>
+                        <div>
+                          <p>{label}</p>
+                          <h2>{value}</h2>
+                          <span>Backend-reported count</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <section className="off-card" style={{ marginBottom: 20 }}>
+                    <div className="off-card-heading">
+                      <div>
+                        <h3>Current SLA Monitoring</h3>
+                        <p>Calculated from active department grievances</p>
+                      </div>
+                    </div>
+
+                    <div className="off-table-wrap">
+                      <table className="off-table">
+                        <thead>
+                          <tr>
+                            <th>GRIEVANCE</th>
+                            <th>CATEGORY ID</th>
+                            <th>PRIORITY</th>
+                            <th>STATUS</th>
+                            <th>DEADLINE</th>
+                            <th>REMAINING / OVERDUE</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {slaAlerts.map((alert, index) => (
+                            <tr key={`${alert.grievance_id}-${index}`}>
+                              <td className="off-id">{alert.grievance_id}</td>
+                              <td>{alert.category_id || "—"}</td>
+                              <td>{alert.priority || "—"}</td>
+                              <td>
+                                <span className={`off-sla ${statusClass(alert.status)}`}>
+                                  {formatStatus(alert.status)}
+                                </span>
+                              </td>
+                              <td>{formatDate(alert.sla_deadline)}</td>
+                              <td>
+                                {alert.status === "OVERDUE"
+                                  ? `${alert.overdue_days} day(s) overdue`
+                                  : alert.remaining_days == null
+                                    ? "Not available"
+                                    : `${alert.remaining_days} day(s) remaining`}
+                              </td>
+                            </tr>
+                          ))}
+                          {!slaAlerts.length && (
+                            <tr>
+                              <td colSpan="6" className="off-empty">
+                                No current SLA records found.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+
+                  <section className="off-card">
+                    <div className="off-card-heading">
+                      <div>
+                        <h3>Persistent Alert History</h3>
+                        <p>Acknowledge or resolve active persistent alerts</p>
+                      </div>
+                    </div>
+
+                    <div className="off-table-wrap">
+                      <table className="off-table">
+                        <thead>
+                          <tr>
+                            <th>GRIEVANCE RECORD</th>
+                            <th>ALERT TYPE</th>
+                            <th>DEADLINE</th>
+                            <th>STATUS</th>
+                            <th>LAST DETECTED</th>
+                            <th>ACTION</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {slaHistory.map((alert) => (
+                            <tr key={alert._id}>
+                              <td className="off-id">
+                                {getId(alert.grievance_id) || "—"}
+                              </td>
+                              <td>{formatStatus(alert.alert_type)}</td>
+                              <td>{formatDate(alert.sla_deadline)}</td>
+                              <td>
+                                <span className={`off-status ${statusClass(alert.status)}`}>
+                                  {formatStatus(alert.status)}
+                                </span>
+                              </td>
+                              <td>{formatDate(alert.last_detected_at)}</td>
+                              <td>
+                                {alert.status === "ACTIVE" && (
+                                  <button
+                                    className="off-text-button"
+                                    onClick={() => {
+                                      setSlaTarget(alert);
+                                      setSlaNote("");
+                                      setActionError("");
+                                    }}
+                                  >
+                                    Manage
+                                  </button>
+                                )}
+                                {alert.status !== "ACTIVE" && "—"}
+                              </td>
+                            </tr>
+                          ))}
+                          {!slaHistory.length && (
+                            <tr>
+                              <td colSpan="6" className="off-empty">
+                                No persistent SLA alert history found.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                </>
+              )}
+
+              {activeTab === "policies" && (
+                <>
+                  <div className="off-page-heading">
+                    <div>
+                      <h1>Safety & Policy Controls</h1>
+                      <p>
+                        Operational safeguards enforced by the NagrikAI backend.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="off-policy-banner">
+                    <ShieldCheck size={22} />
+                    <div>
+                      <strong>Human oversight is mandatory for protected cases</strong>
+                      <p>
+                        Sensitive grievances and cases requiring human review
+                        are restricted from normal automated work-order execution.
+                        Backend authorization remains authoritative.
+                      </p>
+                    </div>
+                  </div>
+
+                  <section className="off-card">
+                    <div className="off-card-heading">
+                      <div>
+                        <h3>Verified Backend Safeguards</h3>
+                        <p>Controls enforced by the existing API workflow</p>
+                      </div>
+                    </div>
+
+                    {[
+                      {
+                        title: "Department isolation",
+                        description:
+                          "Officers can access work orders and SLA records belonging to their assigned department.",
+                      },
+                      {
+                        title: "Authenticated officer actions",
+                        description:
+                          "Accept, start and resolution submission endpoints require an authorized officer session.",
+                      },
+                      {
+                        title: "Work-order ownership",
+                        description:
+                          "Only the assigned officer can start and submit a resolution for an accepted work order.",
+                      },
+                      {
+                        title: "Human resolution review",
+                        description:
+                          "Submitting a resolution does not directly resolve the grievance. A review decision is required.",
+                      },
+                      {
+                        title: "Independent resolution review",
+                        description:
+                          "An officer cannot approve or reject their own submitted resolution.",
+                      },
+                      {
+                        title: "Protected grievance handling",
+                        description:
+                          "Sensitive and human-review cases are blocked from the normal autonomous work-order flow.",
+                      },
+                      {
+                        title: "Audit logging",
+                        description:
+                          "Backend workflow actions record audit events for traceability.",
+                      },
+                      {
+                        title: "Mock work-order boundary",
+                        description:
+                          "The current work-order workflow is simulated. It does not contact or dispatch real government departments.",
+                      },
+                    ].map((policy) => (
+                      <div className="off-policy-row" key={policy.title}>
+                        <div>
+                          <strong>{policy.title}</strong>
+                          <p>{policy.description}</p>
+                        </div>
+                        <div className="off-policy-flags">
+                          <span className="flag-active">Backend enforced</span>
+                        </div>
+                      </div>
+                    ))}
+                  </section>
+                </>
+              )}
+            </>
+          )}
         </div>
       </main>
 
-      {/* GRIEVANCE DETAILS MODAL */}
-
-      {selectedGrievance && (
+      {selectedWorkOrder && (
         <div
           className="off-modal-backdrop"
-          onClick={() => setSelectedGrievance(null)}
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setSelectedWorkOrder(null);
+              setActionError("");
+            }
+          }}
         >
-          <div
-            className="off-detail-modal"
-            onClick={e => e.stopPropagation()}
-          >
+          <div className="off-detail-modal">
             <div className="off-modal-header">
               <div>
-                <span>GRIEVANCE DETAILS</span>
-                <h2>{selectedGrievance.id}</h2>
+                <span>WORK ORDER DETAILS</span>
+                <h2>{selectedWorkOrder.work_order_id}</h2>
               </div>
-
-              <button
-                onClick={() => setSelectedGrievance(null)}
-                aria-label="Close details"
-              >
-                <X size={19} />
+              <button onClick={() => setSelectedWorkOrder(null)}>
+                <X size={18} />
               </button>
             </div>
 
-            <h3>{selectedGrievance.subject}</h3>
+            <h3>
+              {selectedWorkOrder.grievance?.subcategory ||
+                selectedWorkOrder.task_description ||
+                "Department Work Order"}
+            </h3>
 
             <p className="off-modal-summary">
-              {selectedGrievance.aiSummary}
+              {selectedWorkOrder.grievance?.ai_summary ||
+                selectedWorkOrder.task_description ||
+                "No additional grievance summary available."}
             </p>
 
             <div className="off-modal-fields">
               <div>
-                <label>Category</label>
-                <strong>{selectedGrievance.category}</strong>
+                <label>Grievance ID</label>
+                <strong>{selectedWorkOrder.grievance?.grievance_id || "—"}</strong>
               </div>
-
-              <div>
-                <label>Priority</label>
-                <PriorityBadge priority={selectedGrievance.priority} />
-              </div>
-
-              <div>
-                <label>Status</label>
-                <StatusBadge status={selectedGrievance.status} />
-              </div>
-
-              <div>
-                <label>SLA Status</label>
-                <SlaBadge status={selectedGrievance.sla} />
-              </div>
-
               <div>
                 <label>Department</label>
-                <strong>{selectedGrievance.department}</strong>
+                <strong>{selectedWorkOrder.department_name || "—"}</strong>
               </div>
-
               <div>
-                <label>Submission Date</label>
-                <strong>{selectedGrievance.submissionDate}</strong>
+                <label>Priority</label>
+                <strong>{selectedWorkOrder.priority || "—"}</strong>
               </div>
-
               <div>
-                <label>Location</label>
-                <strong>{selectedGrievance.location}</strong>
+                <label>Work Order Status</label>
+                <strong>{formatStatus(selectedWorkOrder.status)}</strong>
               </div>
-
               <div>
-                <label>AI Confidence (demo)</label>
-                <strong>{selectedGrievance.confidence}%</strong>
-              </div>
-            </div>
-
-            <div className="off-modal-policy">
-              <ShieldAlert size={19} />
-              <div>
-                <strong>Policy Gate Decision</strong>
-                <p>{selectedGrievance.policyReason}</p>
-              </div>
-            </div>
-
-            <div className="off-modal-policy-flags">
-              <span>
-                Sensitive: {selectedGrievance.sensitive ? "Yes" : "No"}
-              </span>
-              <span>
-                Identity Hiding: {selectedGrievance.identityHiding ? "Yes" : "No"}
-              </span>
-            </div>
-
-            {requiresHumanReview(selectedGrievance) && (
-              <div className="off-warning-note">
+                <label>Assigned Officer</label>
                 <strong>
-                  <LockKeyhole size={14} /> Human Review Required
+                  {isAssignedToCurrentUser(selectedWorkOrder)
+                    ? "You"
+                    : getId(selectedWorkOrder.assigned_officer) || "Unassigned"}
                 </strong>
-                <p>
-                  AI automatic closure is prohibited for this record.
-                  A designated human officer must review it.
-                </p>
+              </div>
+              <div>
+                <label>Due Date</label>
+                <strong>{formatDate(selectedWorkOrder.due_date)}</strong>
+              </div>
+            </div>
+
+            {selectedWorkOrder.grievance?.human_review_required && (
+              <div className="off-modal-policy">
+                <AlertTriangle size={19} />
+                <div>
+                  <strong>Human review required</strong>
+                  <p>
+                    This grievance is flagged for human review. Normal work-order
+                    processing is restricted by the backend.
+                  </p>
+                </div>
               </div>
             )}
 
-            <label className="off-action-label">
-              Human Officer Status Action
-            </label>
+            <label className="off-action-label">Available action</label>
 
             <div className="off-modal-actions">
-              <button
-                disabled={
-                  selectedGrievance.status === "Under Review" ||
-                  selectedGrievance.status === "Resolved"
-                }
-                onClick={() =>
-                  changeStatus(selectedGrievance.id, "Under Review")
-                }
-              >
-                <Eye size={15} /> Mark Under Review
-              </button>
+              {selectedWorkOrder.status === "CREATED" &&
+                !selectedWorkOrder.assigned_officer && (
+                  <button
+                    disabled={Boolean(busyAction)}
+                    onClick={() =>
+                      handleWorkOrderAction(selectedWorkOrder, "accept")
+                    }
+                  >
+                    <CheckCircle2 size={15} />
+                    {busyAction === `accept-${selectedWorkOrder.work_order_id}`
+                      ? "Accepting..."
+                      : "Accept Work Order"}
+                  </button>
+                )}
 
-              <button
-                disabled={
-                  selectedGrievance.status === "Resolved" ||
-                  (
-                    requiresHumanReview(selectedGrievance) &&
-                    selectedGrievance.status !== "Under Review"
-                  )
-                }
-                onClick={() =>
-                  changeStatus(selectedGrievance.id, "Resolved")
-                }
-              >
-                <CheckCircle2 size={15} /> Resolve
-              </button>
+              {selectedWorkOrder.status === "ACCEPTED" &&
+                isAssignedToCurrentUser(selectedWorkOrder) && (
+                  <button
+                    disabled={Boolean(busyAction)}
+                    onClick={() =>
+                      handleWorkOrderAction(selectedWorkOrder, "start")
+                    }
+                  >
+                    <Activity size={15} />
+                    {busyAction === `start-${selectedWorkOrder.work_order_id}`
+                      ? "Starting..."
+                      : "Start Work"}
+                  </button>
+                )}
+
+              {selectedWorkOrder.status === "IN_PROGRESS" &&
+                isAssignedToCurrentUser(selectedWorkOrder) && (
+                  <button
+                    disabled={Boolean(busyAction)}
+                    onClick={() => setResolutionText("")}
+                  >
+                    <FileCheck2 size={15} />
+                    Resolution Form Below
+                  </button>
+                )}
             </div>
 
-            <p className="off-demo-footnote">
-              Demo interface only · Changes are currently stored in frontend state.
-              Backend persistence is pending.
-            </p>
-          </div>gds 
+            {selectedWorkOrder.status === "IN_PROGRESS" &&
+              isAssignedToCurrentUser(selectedWorkOrder) && (
+                <>
+                  <label className="off-action-label">
+                    Resolution description (10–2000 characters)
+                  </label>
+                  <textarea
+                    value={resolutionText}
+                    onChange={(event) => setResolutionText(event.target.value)}
+                    rows={5}
+                    maxLength={2000}
+                    placeholder="Describe the work performed and the proposed resolution..."
+                    style={{
+                      width: "100%",
+                      marginTop: 9,
+                      padding: 12,
+                      border: "1px solid #dce6e9",
+                      borderRadius: 8,
+                      resize: "vertical",
+                      font: "inherit",
+                      fontSize: 12,
+                    }}
+                  />
+                  <div className="off-modal-actions">
+                    <button
+                      disabled={Boolean(busyAction)}
+                      onClick={submitResolution}
+                    >
+                      <FileCheck2 size={15} />
+                      Submit for Human Review
+                    </button>
+                  </div>
+                </>
+              )}
+
+            {selectedWorkOrder.status === "COMPLETED" && (
+              <p className="off-blocked-note">
+                Work order completed. The grievance resolution must pass human
+                review before the grievance can become RESOLVED.
+              </p>
+            )}
+
+            {selectedWorkOrder.status !== "CREATED" &&
+              selectedWorkOrder.status !== "ACCEPTED" &&
+              selectedWorkOrder.status !== "IN_PROGRESS" &&
+              selectedWorkOrder.status !== "COMPLETED" && (
+                <p className="off-blocked-note">
+                  No further officer action is available for this work-order status.
+                </p>
+              )}
+
+            {selectedWorkOrder.status === "ACCEPTED" &&
+              !isAssignedToCurrentUser(selectedWorkOrder) && (
+                <p className="off-blocked-note">
+                  This work order is assigned to another officer.
+                </p>
+              )}
+          </div>
         </div>
       )}
 
+      {selectedReview && (
+        <div
+          className="off-modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setSelectedReview(null);
+              setActionError("");
+            }
+          }}
+        >
+          <div className="off-detail-modal">
+            <div className="off-modal-header">
+              <div>
+                <span>RESOLUTION REVIEW</span>
+                <h2>{selectedReview.grievance_id}</h2>
+              </div>
+              <button onClick={() => setSelectedReview(null)}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <h3>{selectedReview.subcategory || selectedReview.category_id}</h3>
+            <p className="off-modal-summary">
+              {selectedReview.ai_summary || "No grievance summary available."}
+            </p>
+
+            <div className="off-modal-fields">
+              <div>
+                <label>Priority</label>
+                <strong>{selectedReview.priority || "—"}</strong>
+              </div>
+              <div>
+                <label>Resolution Status</label>
+                <strong>{formatStatus(selectedReview.resolution_status)}</strong>
+              </div>
+              <div>
+                <label>Submitted By</label>
+                <strong>
+                  {isOwnReview(selectedReview)
+                    ? "You"
+                    : getId(selectedReview.resolution_submitted_by) || "Officer"}
+                </strong>
+              </div>
+              <div>
+                <label>Submitted At</label>
+                <strong>{formatDate(selectedReview.resolution_submitted_at)}</strong>
+              </div>
+            </div>
+
+            <label className="off-action-label">Submitted Resolution</label>
+            <p className="off-modal-summary">
+              {selectedReview.resolution_text || "No resolution text supplied."}
+            </p>
+
+            {isOwnReview(selectedReview) ? (
+              <p className="off-blocked-note">
+                You submitted this resolution. Backend policy prevents you from
+                reviewing your own submission.
+              </p>
+            ) : (
+              <>
+                <label className="off-action-label">
+                  Review note (required for rejection; 10–1000 characters)
+                </label>
+                <textarea
+                  value={reviewNote}
+                  onChange={(event) => setReviewNote(event.target.value)}
+                  rows={3}
+                  maxLength={1000}
+                  placeholder="Add a review note..."
+                  style={{
+                    width: "100%",
+                    marginTop: 9,
+                    padding: 12,
+                    border: "1px solid #dce6e9",
+                    borderRadius: 8,
+                    resize: "vertical",
+                    font: "inherit",
+                    fontSize: 12,
+                  }}
+                />
+                <div className="off-modal-actions">
+                  <button
+                    disabled={Boolean(busyAction)}
+                    onClick={() => reviewResolution(selectedReview, "approve")}
+                  >
+                    <CheckCircle2 size={15} />
+                    Approve Resolution
+                  </button>
+                  <button
+                    disabled={Boolean(busyAction)}
+                    onClick={() => reviewResolution(selectedReview, "reject")}
+                    style={{ background: "#b94e4e", borderColor: "#b94e4e" }}
+                  >
+                    <XCircle size={15} />
+                    Reject Resolution
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {slaTarget && (
+        <div
+          className="off-modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setSlaTarget(null);
+              setActionError("");
+            }
+          }}
+        >
+          <div className="off-detail-modal">
+            <div className="off-modal-header">
+              <div>
+                <span>PERSISTENT SLA ALERT</span>
+                <h2>{formatStatus(slaTarget.alert_type)}</h2>
+              </div>
+              <button onClick={() => setSlaTarget(null)}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="off-modal-fields">
+              <div>
+                <label>Grievance Record ID</label>
+                <strong>{getId(slaTarget.grievance_id)}</strong>
+              </div>
+              <div>
+                <label>Alert Status</label>
+                <strong>{formatStatus(slaTarget.status)}</strong>
+              </div>
+              <div>
+                <label>SLA Deadline</label>
+                <strong>{formatDate(slaTarget.sla_deadline)}</strong>
+              </div>
+              <div>
+                <label>Last Detected</label>
+                <strong>{formatDate(slaTarget.last_detected_at)}</strong>
+              </div>
+            </div>
+
+            <div className="off-modal-actions">
+              <button
+                disabled={Boolean(busyAction)}
+                onClick={() => updateSLAStatus(slaTarget, "acknowledge")}
+              >
+                <CheckCircle2 size={15} />
+                Acknowledge Alert
+              </button>
+            </div>
+
+            <label className="off-action-label">
+              Resolution note (required to resolve)
+            </label>
+            <textarea
+              value={slaNote}
+              onChange={(event) => setSlaNote(event.target.value)}
+              rows={3}
+              maxLength={1000}
+              placeholder="Explain how this SLA alert was addressed..."
+              style={{
+                width: "100%",
+                marginTop: 9,
+                padding: 12,
+                border: "1px solid #dce6e9",
+                borderRadius: 8,
+                resize: "vertical",
+                font: "inherit",
+                fontSize: 12,
+              }}
+            />
+            <div className="off-modal-actions">
+              <button
+                disabled={Boolean(busyAction)}
+                onClick={() => updateSLAStatus(slaTarget, "resolve")}
+              >
+                <CheckCircle2 size={15} />
+                Resolve SLA Alert
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

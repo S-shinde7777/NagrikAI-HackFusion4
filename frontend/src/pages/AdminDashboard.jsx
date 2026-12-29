@@ -1,32 +1,30 @@
+﻿
+import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import api from "../services/api";
+import { useAuth } from "../context/AuthContext";
 
-import { useState } from "react";
 import {
-  LayoutDashboard, Users, Building2, Tags, Clock3,
-  Settings, ShieldCheck, Bell, Search, Plus, Menu,
-  X, UserRound, TrendingUp, FileText, CheckCircle2,
-  MoreVertical, Power, Pencil, Trash2, LogOut
+  LayoutDashboard,
+  Users,
+  Building2,
+  Tags,
+  Clock3,
+  Settings,
+  ShieldCheck,
+  Bell,
+  Search,
+  Plus,
+  Menu,
+  X,
+  TrendingUp,
+  CheckCircle2,
+  Power,
+  Pencil,
+  LogOut,
 } from "lucide-react";
+
 import "./AdminDashboard.css";
-
-const initialOfficers = [
-  { id: 1, name: "Rahul Patil", email: "rahul@nagri kai.demo".replace(" ", ""), department: "Water Supply", status: "Active" },
-  { id: 2, name: "Priya Sharma", email: "priya@nagri kai.demo".replace(" ", ""), department: "Public Safety", status: "Active" },
-  { id: 3, name: "Amit Deshmukh", email: "amit@nagri kai.demo".replace(" ", ""), department: "Road Maintenance", status: "Inactive" }
-];
-
-const initialDepartments = [
-  { id: 1, name: "Water Supply", head: "Rahul Patil", officers: 5 },
-  { id: 2, name: "Public Safety", head: "Priya Sharma", officers: 4 },
-  { id: 3, name: "Road Maintenance", head: "Amit Deshmukh", officers: 3 },
-  { id: 4, name: "Sanitation", head: "Sneha Kulkarni", officers: 4 }
-];
-
-const initialCategories = [
-  { id: 1, name: "Water Supply", department: "Water Supply", priority: "High" },
-  { id: 2, name: "Public Safety", department: "Public Safety", priority: "High" },
-  { id: 3, name: "Road Maintenance", department: "Road Maintenance", priority: "Medium" },
-  { id: 4, name: "Sanitation", department: "Sanitation", priority: "Low" }
-];
 
 const menuItems = [
   { id: "overview", label: "Dashboard Overview", icon: LayoutDashboard },
@@ -34,16 +32,26 @@ const menuItems = [
   { id: "departments", label: "Departments", icon: Building2 },
   { id: "categories", label: "Categories", icon: Tags },
   { id: "sla", label: "SLA Configuration", icon: Clock3 },
-  { id: "settings", label: "System Settings", icon: Settings }
+  { id: "settings", label: "System Settings", icon: Settings },
 ];
 
 export default function AdminDashboard() {
+  const navigate = useNavigate();
+  const { user, logout } = useAuth();
+
   const [activePage, setActivePage] = useState("overview");
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [officers, setOfficers] = useState(initialOfficers);
-  const [departments] = useState(initialDepartments);
-  const [categories, setCategories] = useState(initialCategories);
+
+  const [officers, setOfficers] = useState([]);
+  const [departments, setDepartments] = useState([]);
+  const [categories, setCategories] = useState([]);
+
+  const [loadingData, setLoadingData] = useState(true);
+  const [apiError, setApiError] = useState("");
+  const [actionLoading, setActionLoading] = useState(false);
+
   const [search, setSearch] = useState("");
+  const [categorySearch, setCategorySearch] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [notice, setNotice] = useState("");
@@ -51,130 +59,319 @@ export default function AdminDashboard() {
   const [form, setForm] = useState({
     name: "",
     email: "",
-    department: "Water Supply"
+    password: "",
+    department_id: "",
   });
 
   const [slaDays, setSlaDays] = useState({
     High: 2,
     Medium: 5,
-    Low: 7
+    Low: 7,
   });
 
   const [settings, setSettings] = useState({
     notifications: true,
     duplicateDetection: true,
     humanReview: true,
-    maintenanceMode: false
+    maintenanceMode: false,
   });
+
+  // Load actual database records from backend.
+  const loadAdminData = async () => {
+    try {
+      setLoadingData(true);
+      setApiError("");
+
+      const [
+        officerResponse,
+        departmentResponse,
+        categoryResponse,
+      ] = await Promise.all([
+        api.get("/admin/officers"),
+        api.get("/departments"),
+        api.get("/categories"),
+      ]);
+
+      if (
+        !officerResponse.data?.success ||
+        !departmentResponse.data?.success ||
+        !categoryResponse.data?.success
+      ) {
+        throw new Error("Unable to load admin dashboard data.");
+      }
+
+      const formattedOfficers = (
+        officerResponse.data.officers || []
+      ).map((officer) => ({
+        id: officer._id,
+        name: officer.name,
+        email: officer.email,
+        department: officer.department_name,
+        department_id: officer.department_id,
+        status: officer.is_active ? "Active" : "Inactive",
+      }));
+
+      const formattedDepartments = (
+        departmentResponse.data.data || []
+      ).map((department) => ({
+        id: department.department_id,
+        department_id: department.department_id,
+        name: department.department_name,
+        service_scope: department.service_scope || "",
+        officers: formattedOfficers.filter(
+          (officer) =>
+            officer.department_id === department.department_id
+        ).length,
+      }));
+
+      const formattedCategories = (
+        categoryResponse.data.data || []
+      ).map((category) => ({
+        id: category.category_id,
+        category_id: category.category_id,
+        category: category.category,
+        subcategory: category.subcategory,
+        responsible_department_id:
+          category.responsible_department_id,
+        responsible_department:
+          category.responsible_department,
+        sla_days: category.sla_days,
+      }));
+
+      setOfficers(formattedOfficers);
+      setDepartments(formattedDepartments);
+      setCategories(formattedCategories);
+    } catch (error) {
+      console.error("Admin dashboard loading error:", error);
+
+      setApiError(
+        error.response?.data?.message ||
+          error.message ||
+          "Failed to load dashboard data."
+      );
+    } finally {
+      setLoadingData(false);
+    }
+  };
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadAdminData();
+    }, 0);
+
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const showNotice = (message) => {
     setNotice(message);
-    window.setTimeout(() => setNotice(""), 3000);
+    window.setTimeout(() => setNotice(""), 3500);
   };
 
   const openAddForm = () => {
-    setEditingId(null);
-    setForm({ name: "", email: "", department: "Water Supply" });
-    setShowForm(true);
-  };
-
-  const saveOfficer = (e) => {
-    e.preventDefault();
-
-    if (!form.name.trim() || !form.email.trim()) {
-      showNotice("Please fill all required fields.");
+    if (departments.length === 0) {
+      showNotice("No departments are available.");
       return;
     }
 
-    if (editingId) {
-      setOfficers(prev =>
-        prev.map(o => o.id === editingId ? { ...o, ...form } : o)
-      );
-      showNotice("Officer updated successfully.");
-    } else {
-      setOfficers(prev => [
-        ...prev,
-        { ...form, id: Date.now(), status: "Active" }
-      ]);
-      showNotice("New officer added successfully.");
-    }
-
-    setShowForm(false);
     setEditingId(null);
+
+    setForm({
+      name: "",
+      email: "",
+      password: "",
+      department_id: departments[0].department_id,
+    });
+
+    setShowForm(true);
   };
 
   const editOfficer = (officer) => {
     setEditingId(officer.id);
+
     setForm({
       name: officer.name,
       email: officer.email,
-      department: officer.department
+      password: "",
+      department_id: officer.department_id,
     });
+
     setShowForm(true);
   };
 
-  const toggleOfficer = (id) => {
-    setOfficers(prev =>
-      prev.map(o =>
-        o.id === id
-          ? { ...o, status: o.status === "Active" ? "Inactive" : "Active" }
-          : o
-      )
-    );
-    showNotice("Officer status updated.");
-  };
+  const saveOfficer = async (event) => {
+    event.preventDefault();
 
-  const deleteOfficer = (id) => {
-    if (!window.confirm("Are you sure you want to delete this demo officer?")) return;
-    setOfficers(prev => prev.filter(o => o.id !== id));
-    showNotice("Demo officer removed.");
-  };
+    if (!form.department_id) {
+      showNotice("Please select a department.");
+      return;
+    }
 
-  const addCategory = () => {
-    const name = window.prompt("Enter new complaint category:");
-    if (!name?.trim()) return;
+    if (!editingId && form.password.length < 8) {
+      showNotice("Password must contain at least 8 characters.");
+      return;
+    }
 
-    setCategories(prev => [
-      ...prev,
-      {
-        id: Date.now(),
-        name: name.trim(),
-        department: "Unassigned",
-        priority: "Medium"
+    try {
+      setActionLoading(true);
+
+      if (editingId) {
+        const response = await api.patch(
+          `/admin/officers/${editingId}/department`,
+          { department_id: form.department_id }
+        );
+
+        if (!response.data?.success) {
+          throw new Error("Department reassignment failed.");
+        }
+
+        showNotice("Officer department updated successfully.");
+      } else {
+        const response = await api.post("/admin/officers", {
+          name: form.name.trim(),
+          email: form.email.trim(),
+          password: form.password,
+          department_id: form.department_id,
+        });
+
+        if (!response.data?.success) {
+          throw new Error("Officer creation failed.");
+        }
+
+        showNotice("Officer account created successfully.");
       }
-    ]);
-    showNotice("Category added successfully.");
+
+      setShowForm(false);
+      setEditingId(null);
+
+      await loadAdminData();
+    } catch (error) {
+      console.error("Officer save error:", error);
+
+      showNotice(
+        error.response?.data?.message ||
+          error.message ||
+          "Unable to save Officer."
+      );
+    } finally {
+      setActionLoading(false);
+    }
   };
 
-  const removeCategory = (id) => {
-    if (!window.confirm("Delete this demo category?")) return;
-    setCategories(prev => prev.filter(c => c.id !== id));
-    showNotice("Category removed.");
+  const toggleOfficer = async (officer) => {
+    const newStatus = officer.status !== "Active";
+
+    const confirmed = window.confirm(
+      `Are you sure you want to ${
+        newStatus ? "activate" : "deactivate"
+      } ${officer.name}'s account?`
+    );
+
+    if (!confirmed) return;
+
+    try {
+      setActionLoading(true);
+
+      const response = await api.patch(
+        `/admin/officers/${officer.id}/status`,
+        { is_active: newStatus }
+      );
+
+      if (!response.data?.success) {
+        throw new Error("Officer status update failed.");
+      }
+
+      await loadAdminData();
+
+      showNotice(
+        newStatus
+          ? "Officer account activated successfully."
+          : "Officer account deactivated successfully."
+      );
+    } catch (error) {
+      console.error("Officer status error:", error);
+
+      showNotice(
+        error.response?.data?.message ||
+          "Unable to update Officer status."
+      );
+    } finally {
+      setActionLoading(false);
+    }
   };
 
-  const filteredOfficers = officers.filter(o =>
-    `${o.name} ${o.email} ${o.department}`
+  const filteredOfficers = officers.filter((officer) =>
+    `${officer.name} ${officer.email} ${officer.department}`
       .toLowerCase()
       .includes(search.toLowerCase())
   );
 
-  const pageTitle = menuItems.find(m => m.id === activePage)?.label;
+  const filteredCategories = categories.filter((category) =>
+    [
+      category.category_id,
+      category.category,
+      category.subcategory,
+      category.responsible_department,
+      category.responsible_department_id,
+    ]
+      .join(" ")
+      .toLowerCase()
+      .includes(categorySearch.toLowerCase())
+  );
+
+  const pageTitle = menuItems.find(
+    (item) => item.id === activePage
+  )?.label;
+
+  const handleLogout = () => {
+    logout();
+    navigate("/login", { replace: true });
+  };
 
   const renderOverview = () => (
     <>
       <div className="admin-welcome">
         <div>
           <h2>Dashboard Overview</h2>
-          <p>Monitor and manage your NagrikAI grievance redressal system.</p>
+          <p>
+            Monitor and manage your NagrikAI grievance redressal system.
+          </p>
         </div>
-        <span className="admin-demo-badge">HACKFUSION 4.0 · DEMO</span>
+
+        <span className="admin-workspace-badge">
+          ADMIN WORKSPACE
+        </span>
       </div>
 
       <div className="admin-stats">
-        <Stat icon={Users} title="Total Officers" value={officers.length} color="blue" />
-        <Stat icon={Building2} title="Departments" value={departments.length} color="purple" />
-        <Stat icon={Tags} title="Categories" value={categories.length} color="orange" />
-        <Stat icon={CheckCircle2} title="Active Officers" value={officers.filter(o => o.status === "Active").length} color="green" />
+        <Stat
+          icon={Users}
+          title="Total Officers"
+          value={officers.length}
+          color="blue"
+        />
+
+        <Stat
+          icon={Building2}
+          title="Departments"
+          value={departments.length}
+          color="purple"
+        />
+
+        <Stat
+          icon={Tags}
+          title="Categories"
+          value={categories.length}
+          color="orange"
+        />
+
+        <Stat
+          icon={CheckCircle2}
+          title="Active Officers"
+          value={officers.filter(
+            (officer) => officer.status === "Active"
+          ).length}
+          color="green"
+        />
       </div>
 
       <div className="admin-overview-grid">
@@ -182,23 +379,37 @@ export default function AdminDashboard() {
           <div className="admin-panel-heading">
             <div>
               <h3>Officer Overview</h3>
-              <p>Current officer accounts</p>
+              <p>Registered officer accounts</p>
             </div>
-            <button className="admin-text-btn" onClick={() => setActivePage("officers")}>
+
+            <button
+              className="admin-text-btn"
+              onClick={() => setActivePage("officers")}
+            >
               View all →
             </button>
           </div>
 
-          {officers.slice(0, 4).map(o => (
-            <div className="admin-overview-officer" key={o.id}>
-              <div className="admin-avatar">{o.name.charAt(0)}</div>
-              <div className="admin-officer-info">
-                <strong>{o.name}</strong>
-                <small>{o.department}</small>
+          {officers.length === 0 ? (
+            <p className="admin-empty">
+              No officer accounts created yet.
+            </p>
+          ) : (
+            officers.slice(0, 4).map((officer) => (
+              <div className="admin-overview-officer" key={officer.id}>
+                <div className="admin-avatar">
+                  {officer.name.charAt(0).toUpperCase()}
+                </div>
+
+                <div className="admin-officer-info">
+                  <strong>{officer.name}</strong>
+                  <small>{officer.department}</small>
+                </div>
+
+                <Status value={officer.status} />
               </div>
-              <Status value={o.status} />
-            </div>
-          ))}
+            ))
+          )}
         </section>
 
         <section className="admin-panel">
@@ -208,13 +419,18 @@ export default function AdminDashboard() {
               <p>Registered departments</p>
             </div>
           </div>
-          {departments.map(d => (
-            <div className="admin-department-row" key={d.id}>
+
+          {departments.map((department) => (
+            <div
+              className="admin-department-row"
+              key={department.department_id}
+            >
               <div>
-                <strong>{d.name}</strong>
-                <small>{d.head}</small>
+                <strong>{department.name}</strong>
+                <small>{department.department_id}</small>
               </div>
-              <span>{d.officers} Officers</span>
+
+              <span>{department.officers} Officers</span>
             </div>
           ))}
         </section>
@@ -222,9 +438,14 @@ export default function AdminDashboard() {
 
       <section className="admin-panel admin-note">
         <ShieldCheck size={24} />
+
         <div>
           <strong>Safety and governance</strong>
-          <p>Human review, identity protection and manual officer decisions must be respected. AI must not automatically close sensitive grievances.</p>
+          <p>
+            Human review, identity protection and manual officer
+            decisions must be respected. AI must not automatically
+            close sensitive grievances.
+          </p>
         </div>
       </section>
     </>
@@ -235,9 +456,16 @@ export default function AdminDashboard() {
       <div className="admin-panel-heading admin-management-heading">
         <div>
           <h3>Officer Management</h3>
-          <p>Add, edit and manage officer accounts.</p>
+          <p>
+            Create officer accounts and manage their department and status.
+          </p>
         </div>
-        <button className="admin-primary-btn" onClick={openAddForm}>
+
+        <button
+          className="admin-primary-btn"
+          onClick={openAddForm}
+          disabled={actionLoading}
+        >
           <Plus size={17} /> Add Officer
         </button>
       </div>
@@ -248,7 +476,7 @@ export default function AdminDashboard() {
           <input
             placeholder="Search officer, email or department..."
             value={search}
-            onChange={e => setSearch(e.target.value)}
+            onChange={(event) => setSearch(event.target.value)}
           />
         </div>
       </div>
@@ -264,29 +492,56 @@ export default function AdminDashboard() {
               <th>ACTIONS</th>
             </tr>
           </thead>
+
           <tbody>
-            {filteredOfficers.map(o => (
-              <tr key={o.id}>
-                <td><strong>{o.name}</strong></td>
-                <td>{o.email}</td>
-                <td>{o.department}</td>
-                <td><Status value={o.status} /></td>
+            {filteredOfficers.map((officer) => (
+              <tr key={officer.id}>
+                <td><strong>{officer.name}</strong></td>
+                <td>{officer.email}</td>
+                <td>{officer.department}</td>
+                <td><Status value={officer.status} /></td>
                 <td>
                   <div className="admin-row-actions">
-                    <button title="Edit" onClick={() => editOfficer(o)}><Pencil size={16} /></button>
-                    <button title="Activate / Deactivate" onClick={() => toggleOfficer(o.id)}><Power size={16} /></button>
-                    <button title="Delete demo record" onClick={() => deleteOfficer(o.id)}><Trash2 size={16} /></button>
+                    <button
+                      title="Change department"
+                      onClick={() => editOfficer(officer)}
+                      disabled={actionLoading}
+                    >
+                      <Pencil size={16} />
+                    </button>
+
+                    <button
+                      title={
+                        officer.status === "Active"
+                          ? "Deactivate Officer"
+                          : "Activate Officer"
+                      }
+                      onClick={() => toggleOfficer(officer)}
+                      disabled={actionLoading}
+                    >
+                      <Power size={16} />
+                    </button>
                   </div>
                 </td>
               </tr>
             ))}
+
             {filteredOfficers.length === 0 && (
-              <tr><td colSpan="5" className="admin-empty">No officers found.</td></tr>
+              <tr>
+                <td colSpan="5" className="admin-empty">
+                  {search
+                    ? "No matching officers found."
+                    : "No officer accounts found. Create the first Officer account."}
+                </td>
+              </tr>
             )}
           </tbody>
         </table>
       </div>
-      <p className="admin-footnote">Demo data only. Changes are not saved to a backend.</p>
+
+      <p className="admin-footnote">
+        Officer accounts and status are synchronized with the backend database.
+      </p>
     </section>
   );
 
@@ -295,20 +550,39 @@ export default function AdminDashboard() {
       <div className="admin-panel-heading">
         <div>
           <h3>Department Management</h3>
-          <p>Overview of government departments.</p>
+          <p>Departments retrieved from the backend database.</p>
         </div>
       </div>
+
       <div className="admin-card-grid">
-        {departments.map(d => (
-          <div className="admin-department-card" key={d.id}>
-            <div className="admin-dept-icon"><Building2 /></div>
-            <h3>{d.name}</h3>
-            <p>Department Head: {d.head}</p>
-            <strong>{d.officers} Officers</strong>
+        {departments.map((department) => (
+          <div
+            className="admin-department-card"
+            key={department.department_id}
+          >
+            <div className="admin-dept-icon">
+              <Building2 />
+            </div>
+
+            <h3>{department.name}</h3>
+            <p>{department.department_id}</p>
+
+            {department.service_scope && (
+              <p>{department.service_scope}</p>
+            )}
+
+            <strong>{department.officers} Officers</strong>
           </div>
         ))}
       </div>
-      <p className="admin-footnote">Department records are illustrative. Backend editing will be added during integration.</p>
+
+      {departments.length === 0 && (
+        <p className="admin-empty">No departments available.</p>
+      )}
+
+      <p className="admin-footnote">
+        Department records are read-only in this dashboard.
+      </p>
     </section>
   );
 
@@ -316,35 +590,84 @@ export default function AdminDashboard() {
     <section className="admin-panel">
       <div className="admin-panel-heading admin-management-heading">
         <div>
-          <h3>Complaint Categories</h3>
-          <p>Manage categories and their default priority.</p>
+          <h3>Grievance Categories</h3>
+          <p>
+            All categories retrieved from the NagrikAI backend database.
+          </p>
         </div>
-        <button className="admin-primary-btn" onClick={addCategory}>
-          <Plus size={17} /> Add Category
-        </button>
+
+        <span className="admin-workspace-badge">
+          {categories.length} DATABASE RECORDS
+        </span>
       </div>
+
+      <div className="admin-toolbar">
+        <div className="admin-search">
+          <Search size={18} />
+
+          <input
+            placeholder="Search ID, category, subcategory or department..."
+            value={categorySearch}
+            onChange={(event) =>
+              setCategorySearch(event.target.value)
+            }
+          />
+        </div>
+      </div>
+
       <div className="admin-table-wrap">
         <table className="admin-table">
           <thead>
-            <tr><th>CATEGORY</th><th>DEPARTMENT</th><th>DEFAULT PRIORITY</th><th>ACTION</th></tr>
+            <tr>
+              <th>CATEGORY ID</th>
+              <th>CATEGORY</th>
+              <th>SUBCATEGORY</th>
+              <th>RESPONSIBLE DEPARTMENT</th>
+              <th>DEPARTMENT ID</th>
+              <th>SLA</th>
+            </tr>
           </thead>
+
           <tbody>
-            {categories.map(c => (
-              <tr key={c.id}>
-                <td><strong>{c.name}</strong></td>
-                <td>{c.department}</td>
-                <td><Status value={c.priority} /></td>
+            {filteredCategories.map((category) => (
+              <tr key={category.category_id}>
                 <td>
-                  <button className="admin-icon-btn" onClick={() => removeCategory(c.id)} title="Delete demo category">
-                    <Trash2 size={16} />
-                  </button>
+                  <strong>{category.category_id}</strong>
+                </td>
+
+                <td>
+                  <strong>{category.category}</strong>
+                </td>
+
+                <td>{category.subcategory}</td>
+
+                <td>{category.responsible_department}</td>
+
+                <td>{category.responsible_department_id}</td>
+
+                <td>
+                  <Status value={`${category.sla_days} Days`} />
                 </td>
               </tr>
             ))}
+
+            {filteredCategories.length === 0 && (
+              <tr>
+                <td colSpan="6" className="admin-empty">
+                  {categorySearch
+                    ? "No matching categories found."
+                    : "No category records returned by the backend."}
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
-      <p className="admin-footnote">Category Master CSV remains the source of truth until backend integration.</p>
+
+      <p className="admin-footnote">
+        Showing {filteredCategories.length} of {categories.length} backend
+        category records. Category records are read-only in this dashboard.
+      </p>
     </section>
   );
 
@@ -353,36 +676,46 @@ export default function AdminDashboard() {
       <div className="admin-panel-heading">
         <div>
           <h3>SLA Configuration</h3>
-          <p>Set illustrative response deadlines for complaint priorities.</p>
+          <p>
+            Local preferences. Actual category SLA values are
+            displayed in the Categories section.
+          </p>
         </div>
       </div>
+
       <div className="admin-sla-list">
         {Object.entries(slaDays).map(([priority, days]) => (
           <div className="admin-sla-row" key={priority}>
             <div>
               <strong>{priority} Priority</strong>
-              <small>Maximum response time</small>
+              <small>Local configuration value</small>
             </div>
+
             <div className="admin-sla-input">
               <input
                 type="number"
                 min="1"
                 max="365"
                 value={days}
-                onChange={e => setSlaDays(prev => ({
-                  ...prev,
-                  [priority]: Math.max(1, Math.min(365, Number(e.target.value)))
-                }))}
+                onChange={(event) =>
+                  setSlaDays((prev) => ({
+                    ...prev,
+                    [priority]: Math.max(
+                      1,
+                      Math.min(365, Number(event.target.value))
+                    ),
+                  }))
+                }
               />
               <span>Days</span>
             </div>
           </div>
         ))}
       </div>
-      <button className="admin-primary-btn" onClick={() => showNotice("Demo SLA configuration updated.")}>
-        Save SLA Configuration
-      </button>
-      <p className="admin-footnote">These settings currently apply only to this frontend demo session.</p>
+
+      <p className="admin-footnote">
+        These local values do not modify backend SLA policies.
+      </p>
     </section>
   );
 
@@ -391,24 +724,49 @@ export default function AdminDashboard() {
       <div className="admin-panel-heading">
         <div>
           <h3>System Settings</h3>
-          <p>Manage demonstration system preferences.</p>
+          <p>Local workspace preferences.</p>
         </div>
       </div>
+
       <div className="admin-settings-list">
         {[
-          ["notifications", "System Notifications", "Enable system notification preferences."],
-          ["duplicateDetection", "Duplicate Detection", "Enable similar complaint identification."],
-          ["humanReview", "Mandatory Human Review", "Keep sensitive complaints under human review."],
-          ["maintenanceMode", "Maintenance Mode", "Show maintenance state in the demo."]
+          [
+            "notifications",
+            "System Notifications",
+            "Notification preference.",
+          ],
+          [
+            "duplicateDetection",
+            "Duplicate Detection",
+            "Duplicate detection is governed by backend logic.",
+          ],
+          [
+            "humanReview",
+            "Mandatory Human Review",
+            "Actual safety rules are enforced by the backend.",
+          ],
+          [
+            "maintenanceMode",
+            "Maintenance Mode",
+            "Local workspace preference only.",
+          ],
         ].map(([key, title, description]) => (
           <div className="admin-setting-row" key={key}>
             <div>
               <strong>{title}</strong>
               <small>{description}</small>
             </div>
+
             <button
-              className={`admin-toggle ${settings[key] ? "enabled" : ""}`}
-              onClick={() => setSettings(prev => ({ ...prev, [key]: !prev[key] }))}
+              className={`admin-toggle ${
+                settings[key] ? "enabled" : ""
+              }`}
+              onClick={() =>
+                setSettings((prev) => ({
+                  ...prev,
+                  [key]: !prev[key],
+                }))
+              }
               aria-label={`Toggle ${title}`}
               aria-pressed={settings[key]}
             >
@@ -417,7 +775,10 @@ export default function AdminDashboard() {
           </div>
         ))}
       </div>
-      <p className="admin-footnote">Settings are local demo preferences, not production security controls.</p>
+
+      <p className="admin-footnote">
+        These controls do not change backend security or AI policy settings.
+      </p>
     </section>
   );
 
@@ -425,26 +786,40 @@ export default function AdminDashboard() {
     <div className="admin-layout">
       <aside className={`admin-sidebar ${sidebarOpen ? "open" : ""}`}>
         <div className="admin-brand">
-          <div className="admin-brand-icon"><ShieldCheck size={27} /></div>
+          <div className="admin-brand-icon">
+            <ShieldCheck size={27} />
+          </div>
+
           <div>
             <h2>Nagrik<span>AI</span></h2>
             <small>ADMIN PORTAL</small>
           </div>
-          <button className="admin-mobile-close" onClick={() => setSidebarOpen(false)}><X /></button>
+
+          <button
+            className="admin-mobile-close"
+            onClick={() => setSidebarOpen(false)}
+          >
+            <X />
+          </button>
         </div>
 
         <div className="admin-menu-label">ADMIN WORKSPACE</div>
+
         <nav className="admin-nav">
-          {menuItems.map(item => {
+          {menuItems.map((item) => {
             const Icon = item.icon;
+
             return (
               <button
                 key={item.id}
-                className={`admin-nav-item ${activePage === item.id ? "active" : ""}`}
+                className={`admin-nav-item ${
+                  activePage === item.id ? "active" : ""
+                }`}
                 onClick={() => {
                   setActivePage(item.id);
                   setSidebarOpen(false);
                   setSearch("");
+                  setCategorySearch("");
                   setShowForm(false);
                 }}
               >
@@ -456,66 +831,238 @@ export default function AdminDashboard() {
 
         <div className="admin-sidebar-bottom">
           <div className="admin-profile">
-            <div className="admin-avatar admin-profile-avatar">A</div>
-            <div><strong>System Admin</strong><small>Administrator</small></div>
+            <div className="admin-avatar admin-profile-avatar">
+              {(user?.name || "Admin").charAt(0).toUpperCase()}
+            </div>
+
+            <div>
+              <strong>{user?.name || "System Admin"}</strong>
+              <small>Administrator</small>
+            </div>
           </div>
-          <div className="admin-demo-label"><ShieldCheck size={15} /> Synthetic demo data</div>
-          <button className="admin-back-home" onClick={() => window.location.href = "/"}>
-            <LogOut size={16} /> Back to Home
+
+          <div className="admin-safety-label">
+            <ShieldCheck size={15} /> Admin Access
+          </div>
+
+          <button className="admin-back-home" onClick={handleLogout}>
+            <LogOut size={16} /> Logout
           </button>
         </div>
       </aside>
 
-      {sidebarOpen && <div className="admin-sidebar-overlay" onClick={() => setSidebarOpen(false)} />}
+      {sidebarOpen && (
+        <div
+          className="admin-sidebar-overlay"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
 
       <main className="admin-main">
         <header className="admin-topbar">
           <div className="admin-breadcrumb">
-            <button className="admin-mobile-menu" onClick={() => setSidebarOpen(true)}><Menu /></button>
-            <span>Portal</span><span>›</span><strong>{pageTitle}</strong>
+            <button
+              className="admin-mobile-menu"
+              onClick={() => setSidebarOpen(true)}
+            >
+              <Menu />
+            </button>
+
+            <span>Portal</span>
+            <span>›</span>
+            <strong>{pageTitle}</strong>
           </div>
+
           <div className="admin-topbar-right">
-            <span className="admin-environment"><i /> DEMO ENVIRONMENT</span>
-            <button className="admin-notification" onClick={() => showNotice("No new notifications.")}>
+            <span className="admin-environment">
+              <i /> CONNECTED
+            </span>
+
+            <button
+              className="admin-notification"
+              onClick={() => showNotice("No new notifications.")}
+            >
               <Bell size={19} />
             </button>
-            <div className="admin-top-avatar">AD</div>
+
+            <div className="admin-top-avatar">
+              {(user?.name || "AD").slice(0, 2).toUpperCase()}
+            </div>
           </div>
         </header>
 
         <div className="admin-content">
-          {activePage === "overview" && renderOverview()}
-          {activePage === "officers" && renderOfficers()}
-          {activePage === "departments" && renderDepartments()}
-          {activePage === "categories" && renderCategories()}
-          {activePage === "sla" && renderSLA()}
-          {activePage === "settings" && renderSettings()}
+          {apiError && (
+            <div className="admin-panel admin-note">
+              <ShieldCheck size={24} />
+
+              <div>
+                <strong>Backend connection issue</strong>
+                <p>{apiError}</p>
+
+                <button
+                  className="admin-primary-btn"
+                  onClick={loadAdminData}
+                  disabled={loadingData}
+                >
+                  Retry Loading
+                </button>
+              </div>
+            </div>
+          )}
+
+          {loadingData ? (
+            <section className="admin-panel">
+              <p className="admin-empty">
+                Loading admin dashboard data...
+              </p>
+            </section>
+          ) : (
+            <>
+              {activePage === "overview" && renderOverview()}
+              {activePage === "officers" && renderOfficers()}
+              {activePage === "departments" && renderDepartments()}
+              {activePage === "categories" && renderCategories()}
+              {activePage === "sla" && renderSLA()}
+              {activePage === "settings" && renderSettings()}
+            </>
+          )}
         </div>
       </main>
 
       {showForm && (
-        <div className="admin-modal-backdrop" onClick={() => setShowForm(false)}>
-          <form className="admin-modal" onSubmit={saveOfficer} onClick={e => e.stopPropagation()}>
+        <div
+          className="admin-modal-backdrop"
+          onClick={() => {
+            if (!actionLoading) setShowForm(false);
+          }}
+        >
+          <form
+            className="admin-modal"
+            onSubmit={saveOfficer}
+            onClick={(event) => event.stopPropagation()}
+          >
             <div className="admin-modal-heading">
               <div>
-                <h3>{editingId ? "Edit Officer" : "Add New Officer"}</h3>
-                <p>Enter officer information below.</p>
+                <h3>
+                  {editingId
+                    ? "Change Officer Department"
+                    : "Create Officer Account"}
+                </h3>
+
+                <p>
+                  {editingId
+                    ? "Assign this officer to another department."
+                    : "Create a new officer login account."}
+                </p>
               </div>
-              <button type="button" onClick={() => setShowForm(false)}><X /></button>
+
+              <button
+                type="button"
+                onClick={() => setShowForm(false)}
+                disabled={actionLoading}
+              >
+                <X />
+              </button>
             </div>
-            <label>Full Name</label>
-            <input required value={form.name} onChange={e => setForm({...form, name: e.target.value})} placeholder="Enter full name" />
-            <label>Email Address</label>
-            <input required type="email" value={form.email} onChange={e => setForm({...form, email: e.target.value})} placeholder="Enter email address" />
+
+            {!editingId && (
+              <>
+                <label>Full Name</label>
+                <input
+                  required
+                  value={form.name}
+                  onChange={(event) =>
+                    setForm({ ...form, name: event.target.value })
+                  }
+                  placeholder="Enter full name"
+                />
+
+                <label>Email Address</label>
+                <input
+                  required
+                  type="email"
+                  value={form.email}
+                  onChange={(event) =>
+                    setForm({ ...form, email: event.target.value })
+                  }
+                  placeholder="Enter email address"
+                />
+
+                <label>Initial Password</label>
+                <input
+                  required
+                  type="password"
+                  minLength={8}
+                  value={form.password}
+                  onChange={(event) =>
+                    setForm({ ...form, password: event.target.value })
+                  }
+                  placeholder="Minimum 8 characters"
+                />
+              </>
+            )}
+
+            {editingId && (
+              <>
+                <label>Officer</label>
+                <input value={form.name} disabled />
+
+                <label>Email Address</label>
+                <input value={form.email} disabled />
+              </>
+            )}
+
             <label>Department</label>
-            <select value={form.department} onChange={e => setForm({...form, department: e.target.value})}>
-              {departments.map(d => <option key={d.id} value={d.name}>{d.name}</option>)}
+
+            <select
+              required
+              value={form.department_id}
+              onChange={(event) =>
+                setForm({
+                  ...form,
+                  department_id: event.target.value,
+                })
+              }
+            >
+              {departments.map((department) => (
+                <option
+                  key={department.department_id}
+                  value={department.department_id}
+                >
+                  {department.name} ({department.department_id})
+                </option>
+              ))}
             </select>
+
             <div className="admin-modal-actions">
-              <button type="button" className="admin-cancel-btn" onClick={() => setShowForm(false)}>Cancel</button>
-              <button type="submit" className="admin-primary-btn">{editingId ? "Update Officer" : "Add Officer"}</button>
+              <button
+                type="button"
+                className="admin-cancel-btn"
+                onClick={() => setShowForm(false)}
+                disabled={actionLoading}
+              >
+                Cancel
+              </button>
+
+              <button
+                type="submit"
+                className="admin-primary-btn"
+                disabled={actionLoading}
+              >
+                {actionLoading
+                  ? "Please wait..."
+                  : editingId
+                    ? "Update Department"
+                    : "Create Officer"}
+              </button>
             </div>
-            <p className="admin-footnote">Demo account only. No login credentials are created.</p>
+
+            {!editingId && (
+              <p className="admin-footnote">
+                The officer will be able to log in using these credentials.
+              </p>
+            )}
           </form>
         </div>
       )}
@@ -528,14 +1075,27 @@ export default function AdminDashboard() {
 function Stat({ icon: Icon, title, value, color }) {
   return (
     <div className="admin-stat-card">
-      <div className={`admin-stat-icon ${color}`}><Icon size={23} /></div>
-      <div><span>{title}</span><strong>{value}</strong><small>Illustrative records</small></div>
+      <div className={`admin-stat-icon ${color}`}>
+        <Icon size={23} />
+      </div>
+
+      <div>
+        <span>{title}</span>
+        <strong>{value}</strong>
+        <small>Live database records</small>
+      </div>
+
       <TrendingUp className="admin-stat-trend" size={18} />
     </div>
   );
 }
 
 function Status({ value }) {
-  const type = value.toLowerCase().replace(" ", "-");
-  return <span className={`admin-status ${type}`}>{value}</span>;
+  const type = value.toLowerCase().replaceAll(" ", "-");
+
+  return (
+    <span className={`admin-status ${type}`}>
+      {value}
+    </span>
+  );
 }
