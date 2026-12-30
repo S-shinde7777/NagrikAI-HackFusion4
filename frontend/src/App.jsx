@@ -5,6 +5,8 @@ import { useLocation } from "react-router-dom";
 import CitizenChat from "./pages/CitizenChat";
 import { useEffect, useState } from "react";
 import TrackComplaint from "./pages/TrackComplaint";
+import TraceViewer from "./pages/TraceViewer";
+import ProtectedRoute from "./context/ProtectedRoute";
 import api from "./services/api";
 import {
   BrowserRouter,
@@ -59,14 +61,14 @@ function Navbar() {
         <a href="/#features" onClick={() => setMenuOpen(false)}>
           Features
         </a>
-        <Link to="/login" className="nav-cta">
-          Login <ArrowRight size={16} />
-        </Link>
         <a href="/#how-it-works" onClick={() => setMenuOpen(false)}>
           How it works
         </a>
         <Link to="/track" onClick={() => setMenuOpen(false)}>
           Track Complaint
+        </Link>
+        <Link to="/trace" onClick={() => setMenuOpen(false)}>
+          AI Trace
         </Link>
         <Link to="/officer" onClick={() => setMenuOpen(false)}>
           Officer Portal
@@ -74,9 +76,19 @@ function Navbar() {
       </div>
 
       <div className="nav-actions">
-        <button className="language-btn">
-          <Globe size={16} /> English
-        </button>
+        <Link
+          to="/login"
+          style={{
+            fontSize: 13,
+            fontWeight: 700,
+            color: "#102c47",
+            padding: "10px 14px",
+            borderRadius: 8,
+            border: "1px solid #d5e2e0",
+          }}
+        >
+          Login
+        </Link>
         <Link to="/complaint" className="nav-cta">
           Register Complaint <ArrowRight size={16} />
         </Link>
@@ -171,7 +183,7 @@ function Home() {
         <div className="hero-content">
           <div className="eyebrow">
             <span className="live-dot"></span>
-            HACKFUSION 4.0 Â· AI INNOVATION
+            HACKFUSION 4.0 · AI INNOVATION
           </div>
 
           <h1>
@@ -236,7 +248,7 @@ function Home() {
             <div className="chat-date">YOUR DIGITAL GRIEVANCE ASSISTANT</div>
 
             <div className="chat-message ai-message">
-              Namaste! ðŸ‘‹ How can I help you today?
+              Namaste! How can I help you today?
               <small>AI Assistant</small>
             </div>
 
@@ -265,7 +277,7 @@ function Home() {
 
             <div className="demo-note">
               <ShieldCheck size={15} />
-              Illustrative interface preview Â· Not a real complaint
+              Illustrative interface preview · Not a real complaint
             </div>
           </div>
           <div className="floating-badge badge-one">
@@ -417,7 +429,7 @@ function Home() {
             <small>INTELLIGENT GRIEVANCE SYSTEM</small>
           </div>
         </Link>
-        <p>Â© 2026 NagrikAI Â· HackFusion 4.0 Prototype</p>
+        <p>© 2026 NagrikAI · HackFusion 4.0 Prototype</p>
         <span>Synthetic demonstration data only.</span>
       </footer>
     </>
@@ -458,8 +470,16 @@ function AppLayout() {
         <Route path="/complaint" element={<CitizenChat />} />
         <Route path="/login" element={<Login />} />
         <Route path="/track" element={<TrackComplaint />} />
-        <Route path="/admin" element={<AdminDashboard />} />
-        <Route path="/officer" element={<OfficerDashboard />} />
+        <Route path="/trace" element={<TraceViewer />} />
+        <Route path="/trace/:traceId" element={<TraceViewer />} />
+
+        <Route element={<ProtectedRoute allowedRole="ADMIN" />}>
+          <Route path="/admin" element={<AdminDashboard />} />
+        </Route>
+
+        <Route element={<ProtectedRoute allowedRole="OFFICER" />}>
+          <Route path="/officer" element={<OfficerDashboard />} />
+        </Route>
 
         <Route
           path="*"

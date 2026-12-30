@@ -160,6 +160,7 @@ const confirmGrievance = async (req, res) => {
     // Step 11: Execute autonomous action only after successful citizen confirmation.
     let autonomousActionResult = null;
     let autonomousActionStatus = humanReviewRequired ? "NOT_REQUIRED" : "FAILED";
+    let autonomousActionError = null;
 
     if (!humanReviewRequired) {
       try {
@@ -184,20 +185,56 @@ const confirmGrievance = async (req, res) => {
 
         // Citizen confirmation remains valid; do not roll it back.
         autonomousActionStatus = "FAILED";
+        autonomousActionError = autonomousError.message;
+
+        try {
+          await createAuditLog({
+            actor_type: "SYSTEM",
+            action: "AUTONOMOUS_ACTION_FAILED",
+            entity_type: "GRIEVANCE",
+            entity_id: grievance.grievance_id,
+            agent_name: "AutonomousActionAgent",
+            decision_summary:
+              "Citizen confirmed the grievance, but automatic WorkOrder creation failed.",
+            action_status: "FAILED",
+            error_message: autonomousError.message,
+          });
+        } catch (auditErr) {
+          console.error("Failed to audit autonomous action failure:", auditErr.message);
+        }
       }
     }
 
+    const updatedStatus =
+      autonomousActionResult?.grievance_status || grievance.status;
+
+    const responseMessage = humanReviewRequired
+      ? "Grievance confirmed and forwarded for human review."
+      : autonomousActionStatus === "SUCCESS"
+        ? "Grievance confirmed and assigned to department successfully."
+        : "Grievance confirmed, but automatic WorkOrder creation failed. An administrator will review assignment.";
+
     return res.status(200).json({
       success: true,
-      message: humanReviewRequired
-        ? "Grievance confirmed and forwarded for human review."
-        : "Grievance confirmed successfully.",
+      message: responseMessage,
       data: {
         grievance_id: grievance.grievance_id,
         citizen_confirmed: grievance.citizen_confirmed,
-        status: grievance.status,
-        human_review_required:
-          grievance.human_review_required,
+        status: updatedStatus,
+        human_review_required: grievance.human_review_required,
+        autonomous_action_status: autonomousActionStatus,
+        autonomous_action_error: autonomousActionError,
+        work_order_id: autonomousActionResult?.work_order_id || null,
+        department_id:
+          autonomousActionResult?.department?.department_id ||
+          grievance.assigned_department_id ||
+          null,
+        department_name:
+          autonomousActionResult?.department?.department_name || null,
+        sla_deadline:
+          autonomousActionResult?.sla_deadline ||
+          grievance.sla_deadline ||
+          null,
       },
     });
 

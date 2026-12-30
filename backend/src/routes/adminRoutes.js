@@ -16,6 +16,11 @@ const {
 } = require("../controllers/duplicateReviewController");
 
 const {
+  listHumanReviews,
+  decideHumanReview,
+} = require("../controllers/humanReviewController");
+
+const {
   protect,
 } = require("../middleware/authMiddleware");
 
@@ -70,6 +75,22 @@ router.patch(
   protect,
   authorizeRoles("ADMIN"),
   reviewDuplicateGroup
+);
+
+// Admin-only: Human Review Queue
+router.get(
+  "/human-reviews",
+  protect,
+  authorizeRoles("ADMIN"),
+  listHumanReviews
+);
+
+// Admin-only: Decide Human Review (approve routing/assign or reject)
+router.patch(
+  "/human-reviews/:grievanceId",
+  protect,
+  authorizeRoles("ADMIN"),
+  decideHumanReview
 );
 
 module.exports = router;

@@ -2,6 +2,7 @@
 import { useNavigate } from "react-router-dom";
 import api from "../services/api";
 import { useAuth } from "../context/AuthContext";
+import HumanReviewQueue from "../components/HumanReviewQueue";
 
 import {
   LayoutDashboard,
@@ -33,6 +34,7 @@ const menuItems = [
   { id: "categories", label: "Categories", icon: Tags },
   { id: "sla", label: "SLA Configuration", icon: Clock3 },
   { id: "duplicates", label: "Duplicate Review", icon: Tags },
+  { id: "humanReviews", label: "Human Review Queue", icon: ShieldCheck },
   { id: "resolutionReviews", label: "Resolution Reviews", icon: ClipboardCheck },
   { id: "settings", label: "System Settings", icon: Settings },
 ];
@@ -1605,6 +1607,13 @@ export default function AdminDashboard() {
               {activePage === "sla" && renderSLA()}
               {activePage === "duplicates" && renderDuplicates()}
               {activePage === "resolutionReviews" && renderResolutionReviews()}
+              {activePage === "humanReviews" && (
+                <HumanReviewQueue
+                  departments={departments}
+                  categories={categories}
+                  officers={officers}
+                />
+              )}
               {activePage === "settings" && renderSettings()}
             </>
           )}
