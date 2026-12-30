@@ -227,6 +227,128 @@ const grievanceSchema = new mongoose.Schema(
       default: null,
     },
 
+    // EXT-01: Live policy & schema versioning
+    policy_version: {
+      type: String,
+      default: "V1",
+      index: true,
+    },
+    policy_answers: {
+      type: mongoose.Schema.Types.Mixed,
+      default: {},
+    },
+    missing_required_fields: {
+      type: [String],
+      default: [],
+    },
+    evidence_mode: {
+      type: String,
+      enum: ["standard", "before_after", "officer_note"],
+      default: "standard",
+    },
+    escalation_hours: {
+      supervisor_hours: { type: Number, default: 24 },
+      senior_hours: { type: Number, default: 12 },
+    },
+    policy_change_history: {
+      type: [mongoose.Schema.Types.Mixed],
+      default: [],
+    },
+
+    // EXT-02: Adversarial input / prompt injection defense
+    adversarial_detected: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    adversarial_flags: {
+      type: [String],
+      default: [],
+    },
+    sanitized_complaint_text: {
+      type: String,
+      default: null,
+    },
+
+    // EXT-05: Silent citizens, draft resume & idempotency
+    idempotency_key: {
+      type: String,
+      default: null,
+      sparse: true,
+      unique: true,
+      index: true,
+    },
+    draft_resume_token: {
+      type: String,
+      default: null,
+      index: true,
+    },
+    last_clarification_prompt_at: {
+      type: Date,
+      default: null,
+    },
+    reminder_count: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    reminder_sent_at: {
+      type: Date,
+      default: null,
+    },
+    urgent_unanswered_flag: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+
+    // EXT-07: Reopening & hierarchical SLA escalation
+    escalation_level: {
+      type: String,
+      enum: [
+        "DUTY_OFFICER",
+        "SUPERVISOR",
+        "SENIOR_OFFICER",
+        "HUMAN_INTERVENTION",
+      ],
+      default: "DUTY_OFFICER",
+      index: true,
+    },
+    escalation_owner: {
+      type: String,
+      default: null,
+    },
+    escalation_deadline: {
+      type: Date,
+      default: null,
+    },
+    escalation_history: {
+      type: [mongoose.Schema.Types.Mixed],
+      default: [],
+    },
+    processed_escalation_triggers: {
+      type: [String],
+      default: [],
+    },
+    human_intervention_required: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    reopened_count: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    dispute_reason: {
+      type: String,
+      default: null,
+    },
+    disputed_at: {
+      type: Date,
+      default: null,
+    },
+
     // Demo data identification
     data_origin: {
       type: String,

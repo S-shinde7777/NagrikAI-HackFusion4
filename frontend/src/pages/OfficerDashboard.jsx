@@ -20,12 +20,14 @@ import {
 
 import api from "../services/api";
 import { useAuth } from "../context/AuthContext";
+import ExtensionsHub from "../components/ExtensionsHub";
 import "./OfficerDashboard.css";
 
 const NAV_ITEMS = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
   { id: "work-orders", label: "Work Orders", icon: ClipboardList },
   { id: "reviews", label: "Resolution Reviews", icon: FileCheck2 },
+  { id: "extensions", label: "Tasks & Evidence", icon: Activity },
   { id: "sla", label: "SLA Alerts", icon: Bell },
   { id: "policies", label: "Safety Policies", icon: ShieldCheck },
 ];
@@ -67,6 +69,7 @@ export default function OfficerDashboard() {
 
   const [workOrders, setWorkOrders] = useState([]);
   const [pendingReviews, setPendingReviews] = useState([]);
+  const [resolutionHistory, setResolutionHistory] = useState([]);
   const [slaData, setSlaData] = useState(null);
   const [slaHistory, setSlaHistory] = useState([]);
 
@@ -99,11 +102,12 @@ export default function OfficerDashboard() {
     const results = await Promise.allSettled([
       api.get("/officer/work-orders"),
       api.get("/resolution-review/pending"),
+      api.get("/resolution-review/history"),
       api.get("/sla/alerts"),
       api.get("/sla/alerts/history"),
     ]);
 
-    const [workResult, reviewResult, slaResult, historyResult] = results;
+    const [workResult, reviewResult, resHistoryResult, slaResult, historyResult] = results;
     const failures = [];
 
     if (workResult.status === "fulfilled") {
@@ -118,6 +122,10 @@ export default function OfficerDashboard() {
       );
     } else {
       failures.push(`Resolution Reviews: ${getErrorMessage(reviewResult.reason)}`);
+    }
+
+    if (resHistoryResult.status === "fulfilled") {
+      setResolutionHistory(resHistoryResult.value.data?.history || []);
     }
 
     if (slaResult.status === "fulfilled") {
@@ -363,6 +371,7 @@ export default function OfficerDashboard() {
     overview: "Officer Overview",
     "work-orders": "Department Work Orders",
     reviews: "Resolution Reviews",
+    extensions: "Linked Tasks, Evidence & Escalations",
     sla: "SLA Alerts",
     policies: "Safety & Policy Controls",
   }[activeTab];
@@ -725,44 +734,66 @@ export default function OfficerDashboard() {
                             <th>GRIEVANCE</th>
                             <th>CATEGORY</th>
                             <th>PRIORITY</th>
-                            <th>STATUS</th>
+                            <th>WORK ORDER</th>
+                            <th>GRIEVANCE STATUS</th>
                             <th>ASSIGNED TO ME</th>
                             <th>DUE DATE</th>
                             <th>ACTION</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {filteredWorkOrders.map((item) => (
-                            <tr key={item.work_order_id}>
-                              <td className="off-id">{item.work_order_id}</td>
-                              <td>{item.grievance?.grievance_id || "—"}</td>
-                              <td>{item.grievance?.subcategory || "—"}</td>
-                              <td>
-                                <span className={`off-pill ${priorityClass(item.priority)}`}>
-                                  {item.priority || "—"}
-                                </span>
-                              </td>
-                              <td>
-                                <span className={`off-status ${statusClass(item.status)}`}>
-                                  {formatStatus(item.status)}
-                                </span>
-                              </td>
-                              <td>{isAssignedToCurrentUser(item) ? "Yes" : "No"}</td>
-                              <td>{formatDate(item.due_date)}</td>
-                              <td>
-                                <button
-                                  className="off-icon-button"
-                                  onClick={() => openWorkOrder(item)}
-                                  title="View and process"
-                                >
-                                  <ArrowRight size={14} />
-                                </button>
-                              </td>
-                            </tr>
-                          ))}
+                          {filteredWorkOrders.map((item) => {
+                            const gStatus = item.grievance_status || item.grievance?.status || "UNKNOWN";
+                            const rStatus = item.resolution_status || item.grievance?.resolution_status;
+                            return (
+                              <tr key={item.work_order_id}>
+                                <td className="off-id">{item.work_order_id}</td>
+                                <td>{item.grievance?.grievance_id || "—"}</td>
+                                <td>{item.grievance?.subcategory || "—"}</td>
+                                <td>
+                                  <span className={`off-pill ${priorityClass(item.priority)}`}>
+                                    {item.priority || "—"}
+                                  </span>
+                                </td>
+                                <td>
+                                  <span className={`off-status ${statusClass(item.status)}`}>
+                                    {formatStatus(item.status)}
+                                  </span>
+                                </td>
+                                <td>
+                                  <span
+                                    className={`off-status ${statusClass(gStatus)}`}
+                                    style={
+                                      gStatus === "RESOLVED"
+                                        ? { background: "#dcfce7", color: "#166534" }
+                                        : undefined
+                                    }
+                                  >
+                                    {formatStatus(gStatus)}
+                                  </span>
+                                  {rStatus && rStatus !== "NOT_SUBMITTED" && (
+                                    <div style={{ fontSize: 10, color: "#64748b", marginTop: 2 }}>
+                                      Review: {formatStatus(rStatus)}
+                                    </div>
+                                  )}
+                                </td>
+                                <td>{isAssignedToCurrentUser(item) ? "Yes" : "No"}</td>
+                                <td>{formatDate(item.due_date)}</td>
+                                <td>
+                                  <button
+                                    className="off-icon-button"
+                                    onClick={() => openWorkOrder(item)}
+                                    title="View and process"
+                                  >
+                                    <ArrowRight size={14} />
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
                           {!filteredWorkOrders.length && (
                             <tr>
-                              <td colSpan="8" className="off-empty">
+                              <td colSpan="9" className="off-empty">
                                 No matching work orders found.
                               </td>
                             </tr>
@@ -848,6 +879,75 @@ export default function OfficerDashboard() {
                       </table>
                     </div>
                   </section>
+                  <section className="off-card" style={{ marginTop: 20 }}>
+                    <div className="off-card-heading">
+                      <div>
+                        <h3>Resolved & Reviewed History</h3>
+                        <p>{resolutionHistory.length} completed review(s)</p>
+                      </div>
+                    </div>
+
+                    <div className="off-table-wrap">
+                      <table className="off-table">
+                        <thead>
+                          <tr>
+                            <th>GRIEVANCE</th>
+                            <th>CATEGORY</th>
+                            <th>GRIEVANCE STATUS</th>
+                            <th>REVIEW DECISION</th>
+                            <th>REVIEWED AT</th>
+                            <th>NOTE</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {resolutionHistory.map((item) => (
+                            <tr key={item.grievance_id}>
+                              <td className="off-id">{item.grievance_id}</td>
+                              <td>{item.subcategory || item.category_id || "—"}</td>
+                              <td>
+                                <span
+                                  className={`off-status ${statusClass(item.status)}`}
+                                  style={
+                                    item.status === "RESOLVED"
+                                      ? { background: "#dcfce7", color: "#166534" }
+                                      : undefined
+                                  }
+                                >
+                                  {formatStatus(item.status)}
+                                </span>
+                              </td>
+                              <td>
+                                <strong>{formatStatus(item.resolution_status)}</strong>
+                              </td>
+                              <td>{formatDate(item.resolution_reviewed_at || item.resolved_at)}</td>
+                              <td>{item.resolution_review_note || "—"}</td>
+                            </tr>
+                          ))}
+                          {!resolutionHistory.length && (
+                            <tr>
+                              <td colSpan="6" className="off-empty">
+                                No reviewed resolution history yet.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                </>
+              )}
+
+              {activeTab === "extensions" && (
+                <>
+                  <div className="off-page-heading">
+                    <div>
+                      <h1>Linked Tasks, Field Evidence & Escalations</h1>
+                      <p>
+                        Coordinate dependent departmental tasks, upload field verification evidence, and track escalations.
+                      </p>
+                    </div>
+                  </div>
+                  <ExtensionsHub mode="officer" defaultTab="tasks" />
                 </>
               )}
 
@@ -1250,10 +1350,26 @@ export default function OfficerDashboard() {
               )}
 
             {selectedWorkOrder.status === "COMPLETED" && (
-              <p className="off-blocked-note">
-                Work order completed. The grievance resolution must pass human
-                review before the grievance can become RESOLVED.
-              </p>
+              selectedWorkOrder.grievance?.status === "RESOLVED" ||
+              selectedWorkOrder.grievance_status === "RESOLVED" ? (
+                <div className="off-alert-item blue-alert" style={{ background: "#dcfce7", borderColor: "#86efac", color: "#166534" }}>
+                  <CheckCircle2 size={18} />
+                  <div>
+                    <strong>Grievance RESOLVED (Resolution APPROVED)</strong>
+                    <p>
+                      Approved at: {formatDate(selectedWorkOrder.grievance?.resolved_at || selectedWorkOrder.grievance?.resolution_reviewed_at)}
+                      {selectedWorkOrder.grievance?.resolution_review_note
+                        ? ` · Note: ${selectedWorkOrder.grievance.resolution_review_note}`
+                        : ""}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <p className="off-blocked-note">
+                  Work order completed. The grievance resolution must pass human
+                  review before the grievance can become RESOLVED.
+                </p>
+              )
             )}
 
             {selectedWorkOrder.status !== "CREATED" &&

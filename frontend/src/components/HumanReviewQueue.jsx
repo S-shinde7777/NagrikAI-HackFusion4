@@ -55,7 +55,10 @@ export default function HumanReviewQueue({ departments = [], categories = [], of
   }, [page, search, sensitiveOnly, departmentFilter]);
 
   useEffect(() => {
-    void loadQueue();
+    const timer = window.setTimeout(() => {
+      void loadQueue();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [loadQueue]);
 
   const openModal = (item) => {
@@ -71,6 +74,7 @@ export default function HumanReviewQueue({ departments = [], categories = [], of
     (o) =>
       o.isActive !== false &&
       o.is_active !== false &&
+      o.status !== "Inactive" &&
       (!decisionDept || o.departmentId === decisionDept || o.department_id === decisionDept)
   );
 
@@ -148,7 +152,7 @@ export default function HumanReviewQueue({ departments = [], categories = [], of
           <option value="">All Departments</option>
           {departments.map((d) => (
             <option key={d.department_id} value={d.department_id}>
-              {d.department_id} — {d.department_name}
+              {d.department_id} — {d.department_name || d.name}
             </option>
           ))}
         </select>

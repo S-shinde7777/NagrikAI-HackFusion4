@@ -79,6 +79,16 @@ export default function CitizenChat() {
   const [listening, setListening] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [policyAnswers, setPolicyAnswers] = useState({});
+  const [policyNotice, setPolicyNotice] = useState("");
+  const [offlinePending, setOfflinePending] = useState(() => {
+    try {
+      const saved = localStorage.getItem("nagrikai_pending_submission");
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
   const recognitionRef = useRef(null);
 
   const t = translations[language];
@@ -105,31 +115,58 @@ export default function CitizenChat() {
     setSubmitting(true);
 
     try {
-      const response = await api.post("/grievances/text", {
+      const idempotencyKey =
+        offlinePending?.idempotency_key ||
+        `IDEM-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+      const payload = {
         complaint_text: value,
         language,
         broad_location_taluka: taluka.trim() || null,
         broad_location_locality: locality.trim() || null,
+        idempotency_key: idempotencyKey,
+        policy_answers: policyAnswers,
+      };
+
+      localStorage.setItem("nagrikai_pending_submission", JSON.stringify(payload));
+      setOfflinePending(payload);
+
+      const response = await api.post("/grievances/text", payload, {
+        headers: { "Idempotency-Key": idempotencyKey },
       });
+
+      localStorage.removeItem("nagrikai_pending_submission");
+      setOfflinePending(null);
 
       const grievance = response.data.grievance;
       setDraft(grievance);
+      if (grievance.draft_resume_token) {
+        localStorage.setItem(
+          "nagrikai_last_draft",
+          JSON.stringify({
+            grievance_id: grievance.grievance_id,
+            resume_token: grievance.draft_resume_token,
+          })
+        );
+      }
 
       let assistantText =
         grievance.clarification_required &&
         grievance.clarification_question
           ? grievance.clarification_question
-          : "Your complaint draft has been analysed. Please review the details and confirm when ready.";
+          : grievance.adversarial_detected
+            ? "Your genuine complaint has been analysed safely. Unauthorized instructions were isolated and logged without affecting system permissions."
+            : "Your complaint draft has been analysed. Please review the details and confirm when ready.";
 
       setMessages((previous) => [
         ...previous,
         { role: "assistant", text: assistantText }
       ]);
     } catch (requestError) {
-      setError(getErrorMessage(requestError));
+      setError(`${getErrorMessage(requestError)} (Saved locally with idempotency key for safe retry.)`);
       setMessages((previous) => [
         ...previous,
-        { role: "assistant", text: "I could not process that request. Please check the details and try again." }
+        { role: "assistant", text: "Connection interrupted. Your report is saved locally and can be retried safely without creating a duplicate grievance." }
       ]);
     } finally {
       setSubmitting(false);
@@ -219,6 +256,80 @@ export default function CitizenChat() {
     }
   };
 
+  const savePolicyAnswers = async () => {
+    if (!draft?.grievance_id) return;
+    setSubmitting(true);
+    setError("");
+    setPolicyNotice("");
+    try {
+      const res = await api.post(
+        `/extensions/grievances/${encodeURIComponent(draft.grievance_id)}/policy-answers`,
+        { answers: policyAnswers }
+      );
+      setDraft((prev) => ({
+        ...prev,
+        missing_required_fields: res.data.missing_required_fields || [],
+      }));
+      setPolicyNotice("Additional policy answers saved.");
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const retryPendingSubmission = async () => {
+    if (!offlinePending) return;
+    setSubmitting(true);
+    setError("");
+    try {
+      const res = await api.post("/grievances/text", offlinePending, {
+        headers: { "Idempotency-Key": offlinePending.idempotency_key },
+      });
+      localStorage.removeItem("nagrikai_pending_submission");
+      setOfflinePending(null);
+      setDraft(res.data.grievance);
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          text: res.data.idempotent_replay
+            ? `Reconnected! Returned your existing draft ${res.data.grievance.grievance_id} with zero duplicates.`
+            : `Reconnected! Draft ${res.data.grievance.grievance_id} saved safely.`,
+        },
+      ]);
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const resumeSavedDraft = async () => {
+    try {
+      const raw = localStorage.getItem("nagrikai_last_draft");
+      if (!raw) {
+        setError("No saved draft found on this device.");
+        return;
+      }
+      const saved = JSON.parse(raw);
+      const res = await api.get(
+        `/extensions/drafts/${encodeURIComponent(saved.grievance_id)}/resume?resume_token=${encodeURIComponent(saved.resume_token)}`
+      );
+      setDraft({
+        ...res.data.grievance,
+        intake: { summary: res.data.grievance.complaint_text, urgency: res.data.grievance.priority },
+        classification: { category: res.data.grievance.category_id, subcategory: res.data.grievance.subcategory },
+      });
+      setMessages((prev) => [
+        ...prev,
+        { role: "assistant", text: `Resumed saved draft ${res.data.grievance.grievance_id} securely.` },
+      ]);
+    } catch (err) {
+      setError(getErrorMessage(err));
+    }
+  };
+
   const resetChat = () => {
     setMessages([]);
     setDraft(null);
@@ -227,6 +338,8 @@ export default function CitizenChat() {
     setError("");
     setTaluka("");
     setLocality("");
+    setPolicyAnswers({});
+    setPolicyNotice("");
   };
 
   if (confirmed) {
@@ -324,6 +437,30 @@ export default function CitizenChat() {
           </div>
 
           {error && <div className="mx-5 mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+          {(offlinePending || localStorage.getItem("nagrikai_last_draft")) && (
+            <div className="mx-5 mt-3 flex flex-wrap gap-2">
+              {offlinePending && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={retryPendingSubmission}
+                  className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700"
+                >
+                  Retry Pending Submission (Idempotent)
+                </button>
+              )}
+              {localStorage.getItem("nagrikai_last_draft") && !draft && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={resumeSavedDraft}
+                  className="rounded-lg border border-teal-300 bg-teal-50 px-3 py-1.5 text-xs font-bold text-teal-800 hover:bg-teal-100"
+                >
+                  Resume Saved Draft
+                </button>
+              )}
+            </div>
+          )}
 
           <div className="p-5">
             <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -402,6 +539,37 @@ export default function CitizenChat() {
                   </div>
                 </div>
               </div>
+              {Array.isArray(draft.missing_required_fields) && draft.missing_required_fields.length > 0 && (
+                <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
+                  <strong className="block mb-2">Additional Required Questions (Policy {draft.policy_version || "Active"})</strong>
+                  <div className="space-y-2">
+                    {draft.missing_required_fields.map((fid) => {
+                      const def = (draft.required_field_definitions || []).find((f) => f.field_id === fid);
+                      return (
+                        <label key={fid} className="block">
+                          <span className="font-semibold">{def?.prompt || fid}</span>
+                          <input
+                            type="text"
+                            value={policyAnswers[fid] ?? ""}
+                            onChange={(e) => setPolicyAnswers((p) => ({ ...p, [fid]: e.target.value }))}
+                            placeholder={def?.constraint || "Enter answer..."}
+                            className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-2 py-1.5 text-xs"
+                          />
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={savePolicyAnswers}
+                    className="mt-2 rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-bold text-white"
+                  >
+                    Save Answers
+                  </button>
+                  {policyNotice && <p className="mt-1 text-emerald-700 font-semibold">{policyNotice}</p>}
+                </div>
+              )}
               {draft.clarification_required ? (
                 <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs leading-5 text-amber-800">
                   Please provide the requested clarification in the chat before confirmation.

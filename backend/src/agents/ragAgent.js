@@ -4,6 +4,9 @@ const GrievanceHistory = require("../models/GrievanceHistory");
 const {
   generateAIResponse,
 } = require("../config/geminiClient");
+const {
+  detectPromptInjection,
+} = require("../services/promptInjectionGaurd");
 
 // Step 1: Retrieve relevant historical complaints.
 const retrieveSimilarCases = async (complaintText, limit = 5) => {
@@ -66,10 +69,19 @@ const analyzeWithRAG = async (complaintText) => {
   }
 
   // Do not send complaint details from protected historical cases
-  // to the external AI provider.
-  const safeCases = cases.filter(
-    (item) => !item.sensitive && !item.identity_hiding
-  );
+  // to the external AI provider, and sanitize historical text against prompt injection.
+  const safeCases = cases
+    .filter((item) => !item.sensitive && !item.identity_hiding)
+    .map((item) => {
+      const compCheck = detectPromptInjection(item.complaint_text || "");
+      const resCheck = detectPromptInjection(item.resolution_text || "");
+      return {
+        ...item,
+        complaint_text: compCheck.flagged ? compCheck.sanitized_text : item.complaint_text,
+        resolution_text: resCheck.flagged ? resCheck.sanitized_text : item.resolution_text,
+        adversarial_sanitized: compCheck.flagged || resCheck.flagged,
+      };
+    });
 
   if (safeCases.length === 0) {
     return {

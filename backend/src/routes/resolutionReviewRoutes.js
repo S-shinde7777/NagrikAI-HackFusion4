@@ -4,6 +4,7 @@ const router = express.Router();
 
 const {
   getPendingResolutions,
+  getResolutionHistory,
   approveResolution,
   rejectResolution,
 } = require("../controllers/resolutionReviewController");
@@ -17,6 +18,13 @@ router.get(
   protect,
   authorizeRoles("ADMIN", "OFFICER"),
   getPendingResolutions
+);
+
+router.get(
+  "/history",
+  protect,
+  authorizeRoles("ADMIN", "OFFICER"),
+  getResolutionHistory
 );
 
 router.patch(

@@ -22,6 +22,10 @@ const {
   generateWorkOrderId,
 } = require("../services/idGenerator");
 
+const {
+  getActivePolicyFieldsForCategory,
+} = require("../services/livePolicyService");
+
 const executeAutonomousAction = async ({
   grievance_id,
   trace_id = null,
@@ -121,18 +125,33 @@ const executeAutonomousAction = async ({
     );
   }
 
-  // Step 7: Resolve the responsible department.
-  const department = await resolveDepartment(
-    policy.category
+  // Step 7: Resolve the responsible department (respecting live policy local_rules overrides).
+  const livePolicyMeta = await getActivePolicyFieldsForCategory(
+    grievance.category_id,
+    grievance.broad_location_taluka || ""
   );
 
-  // Step 8: Calculate the category-defined SLA.
+  const effectiveCategory = {
+    ...policy.category,
+    responsible_department_id:
+      livePolicyMeta.effective_department_id ||
+      grievance.assigned_department_id ||
+      policy.category.responsible_department_id,
+    sla_days:
+      livePolicyMeta.effective_sla_days ||
+      grievance.sla_days ||
+      policy.category.sla_days,
+  };
+
+  const department = await resolveDepartment(effectiveCategory);
+
+  // Step 8: Calculate the effective SLA from original submission time.
   const submissionDate =
     grievance.createdAt || new Date();
 
   const sla = calculateSLA(
     submissionDate,
-    policy.category.sla_days
+    effectiveCategory.sla_days
   );
 
   // Step 9: Create a mock work order.

@@ -12,6 +12,8 @@ const { runPolicySafetyAgent } = require("../agents/policySafetyAgent");
 
 const { createAuditLog } = require("../services/auditService");
 const { getLangfuseTracing } = require("../instrumentation");
+const { detectPromptInjection, maskPII } = require("../services/promptInjectionGaurd");
+const { getActivePolicyFieldsForCategory, validateAnswersForRule } = require("../services/livePolicyService");
 
 // Centralized audit wrapper for agents that do not log their own execution.
 const runAuditedAgent = async ({
@@ -94,19 +96,47 @@ const processGrievanceDraftInternal = async (input) => {
 
   const { grievance_id, trace_id } = draft;
 
+  // EXT-02: Treat complaint text as untrusted input; detect & separate malicious instructions
+  const injectionCheck = detectPromptInjection(input.complaint_text);
+  const safeComplaintText = injectionCheck.flagged
+    ? injectionCheck.sanitized_text
+    : input.complaint_text;
+
+  if (injectionCheck.flagged) {
+    await createAuditLog({
+      actor_type: "SYSTEM",
+      action: "PROMPT_INJECTION_BLOCKED",
+      entity_type: "GRIEVANCE",
+      entity_id: grievance_id,
+      agent_name: "PromptInjectionGuard",
+      policy_rule: "UNTRUSTED_INPUT_ISOLATION",
+      policy_result: "BLOCKED",
+      decision_summary: `Blocked adversarial instruction(s) [${injectionCheck.flag_names.join(", ")}] while preserving genuine grievance processing.`,
+      action_status: "SUCCESS",
+      trace_id,
+      metadata: {
+        flag_names: injectionCheck.flag_names,
+        blocked_count: injectionCheck.blocked_segments.length,
+        redacted_sample: maskPII(injectionCheck.blocked_segments.join(" | ").slice(0, 200)),
+        permissions_modified: false,
+      },
+    });
+  }
+
   try {
-    // Step 1: Intake Agent
+    // Step 1: Intake Agent (receives sanitized text so injected instructions cannot hijack the agent)
     const intakeResult = await runAuditedAgent({
       agent_name: "IntakeAgent",
       action: "INTAKE_ANALYSIS_COMPLETED",
       grievance_id,
       trace_id,
-      execute: () => analyzeComplaint(input.complaint_text),
+      execute: () => analyzeComplaint(safeComplaintText),
       getMetadata: (result) => ({
         language: result.language || null,
         sentiment: result.sentiment || null,
         urgency: result.urgency || null,
         clarification_required: result.clarification_required === true,
+        adversarial_sanitized: injectionCheck.flagged,
       }),
       getConfidence: (result) =>
         typeof result.confidence === "number" ? result.confidence : null,
@@ -122,7 +152,7 @@ const processGrievanceDraftInternal = async (input) => {
       action: "CLASSIFICATION_COMPLETED",
       grievance_id,
       trace_id,
-      execute: () => classifyComplaint(input.complaint_text),
+      execute: () => classifyComplaint(safeComplaintText),
       getMetadata: (result) => ({
         category_id: result.category_id || null,
         subcategory: result.subcategory || null,
@@ -273,10 +303,49 @@ const processGrievanceDraftInternal = async (input) => {
 
     grievance.subcategory = classificationResult.subcategory || null;
 
-    // Persist department and SLA policy decisions.
-    grievance.department_id = responsibleDepartmentId;
-    grievance.assigned_department_id = responsibleDepartmentId;
-    grievance.sla_days = slaDays;
+    // EXT-01: Apply active live policy & dynamic required fields
+    let activePolicyMeta = { version: "V1", required_fields: [], field_definitions: [], evidence_mode: "standard", escalation_hours: { supervisor_hours: 24, senior_hours: 12 }, effective_department_id: null, effective_sla_days: null };
+    let missingFields = [];
+    if (classificationResult.category_id) {
+      activePolicyMeta = await getActivePolicyFieldsForCategory(
+        classificationResult.category_id,
+        input.broad_location_taluka || ""
+      );
+      const ansCheck = validateAnswersForRule(
+        activePolicyMeta.required_fields.join("|"),
+        input.policy_answers || {},
+        activePolicyMeta.field_definitions
+      );
+      missingFields = [...new Set([...ansCheck.missing, ...ansCheck.invalid])];
+    }
+
+    // Persist department and SLA policy decisions (live policy rule overrides master default).
+    grievance.policy_version = activePolicyMeta.version || "V1";
+    grievance.department_id = activePolicyMeta.effective_department_id || responsibleDepartmentId;
+    grievance.assigned_department_id = activePolicyMeta.effective_department_id || responsibleDepartmentId;
+    grievance.sla_days = activePolicyMeta.effective_sla_days || slaDays;
+    grievance.evidence_mode = ["before_after", "officer_note"].includes(activePolicyMeta.evidence_mode)
+      ? activePolicyMeta.evidence_mode
+      : "standard";
+    grievance.escalation_hours = activePolicyMeta.escalation_hours || { supervisor_hours: 24, senior_hours: 12 };
+    grievance.policy_answers = input.policy_answers || {};
+    grievance.missing_required_fields = missingFields;
+
+    // EXT-02: Persist adversarial detection metadata
+    grievance.adversarial_detected = injectionCheck.flagged;
+    grievance.adversarial_flags = injectionCheck.flag_names;
+    grievance.sanitized_complaint_text = injectionCheck.flagged ? safeComplaintText : null;
+
+    // EXT-05: Track idempotency key & clarification prompt timestamp
+    if (input.idempotency_key) {
+      grievance.idempotency_key = input.idempotency_key;
+    }
+    if (input.draft_resume_token) {
+      grievance.draft_resume_token = input.draft_resume_token;
+    }
+    if (intakeResult.clarification_required === true) {
+      grievance.last_clarification_prompt_at = new Date();
+    }
 
     grievance.category_confidence =
       typeof classificationResult.confidence === "number"
@@ -358,6 +427,15 @@ const processGrievanceDraftInternal = async (input) => {
       citizen_confirmed: grievance.citizen_confirmed,
       human_review_required: grievance.human_review_required,
       human_review_reason: grievance.human_review_reason,
+      policy_version: grievance.policy_version,
+      department_id: grievance.assigned_department_id,
+      sla_days: grievance.sla_days,
+      missing_required_fields: grievance.missing_required_fields,
+      required_field_definitions: activePolicyMeta.field_definitions,
+      evidence_mode: grievance.evidence_mode,
+      adversarial_detected: grievance.adversarial_detected,
+      adversarial_flags: grievance.adversarial_flags,
+      draft_resume_token: grievance.draft_resume_token || null,
 
       intake: intakeResult,
       classification: classificationResult,

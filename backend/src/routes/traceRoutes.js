@@ -1,5 +1,6 @@
 const express = require("express");
 const AuditLog = require("../models/AuditLog");
+const { maskPII } = require("../services/promptInjectionGaurd");
 
 const router = express.Router();
 
@@ -8,9 +9,15 @@ const PUBLIC_ACTIONS = {
   INTAKE_ANALYSIS_COMPLETED: "AI completed initial complaint analysis.",
   CLASSIFICATION_COMPLETED: "AI identified the grievance category.",
   POLICY_SAFETY_EVALUATED: "Safety and policy checks were completed.",
+  PROMPT_INJECTION_BLOCKED: "Potentially unsafe instructions were isolated and blocked.",
   RAG_ANALYSIS_COMPLETED: "AI completed knowledge-base analysis.",
   DUPLICATE_DETECTION_COMPLETED: "Similar grievance checks were completed.",
   MOCK_WORK_ORDER_CREATED: "A department work order was created.",
+  POLICY_UPDATE_ACTIVATED: "Live policy snapshot was activated.",
+  TASK_HANDOFF_LOOP_DETECTED: "Department hand-off loop stopped for senior review.",
+  FIELD_EVIDENCE_ASSESSED: "Field evidence verification completed (pending human review).",
+  GRIEVANCE_DISPUTED_REOPENED: "Grievance was reopened after citizen dispute.",
+  GRIEVANCE_SLA_ESCALATED: "Grievance escalated to the next oversight level.",
   GRIEVANCE_ORCHESTRATION_FAILED: "Grievance processing encountered an issue.",
 };
 
@@ -51,7 +58,7 @@ router.get("/:trace_id", async (req, res) => {
       ];
 
       return {
-        stage: PUBLIC_ACTIONS[log.action] || "An activity was recorded.",
+        stage: maskPII(PUBLIC_ACTIONS[log.action] || "An activity was recorded."),
         agent:
           knownAgentNames.includes(log.agent_name)
             ? log.agent_name
@@ -59,6 +66,7 @@ router.get("/:trace_id", async (req, res) => {
               ? "System"
               : "Processing Agent",
         status: log.action_status,
+        policy_result: log.policy_result || "NOT_APPLICABLE",
         timestamp: log.createdAt,
       };
     });

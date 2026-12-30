@@ -29,6 +29,9 @@ export default function TrackComplaint() {
   const [trace, setTrace] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [disputeReason, setDisputeReason] = useState("");
+  const [disputeMsg, setDisputeMsg] = useState("");
+  const [disputing, setDisputing] = useState(false);
 
   const track = async (event) => {
     event.preventDefault();
@@ -79,6 +82,30 @@ export default function TrackComplaint() {
       );
     } finally {
       setLoading(false);
+    }
+  };
+
+  const submitDispute = async () => {
+    const gid = tracking?.tracking?.grievance_id;
+    if (!gid || disputeReason.trim().length < 5) {
+      setError("Please enter a dispute reason (at least 5 characters).");
+      return;
+    }
+    setDisputing(true);
+    setError("");
+    setDisputeMsg("");
+    try {
+      const res = await api.post(`/extensions/grievances/${encodeURIComponent(gid)}/dispute`, {
+        reason: disputeReason.trim(),
+      });
+      setDisputeMsg(res.data?.message || "Grievance reopened and escalated.");
+      setDisputeReason("");
+      const refreshed = await api.get(`/grievances/${encodeURIComponent(gid)}/track`);
+      setTracking(refreshed.data);
+    } catch (requestError) {
+      setError(requestError.response?.data?.message || "Unable to submit dispute.");
+    } finally {
+      setDisputing(false);
     }
   };
 
@@ -150,6 +177,34 @@ export default function TrackComplaint() {
                 <Detail label="Resolution" value={formatStatus(tracking.tracking.resolution_status)} />
                 <Detail label="SLA deadline" value={formatDate(tracking.tracking.sla?.deadline)} />
               </div>
+              {["RESOLVED", "IN_PROGRESS", "REOPENED"].includes(tracking.tracking.status) && (
+                <div className="mt-6 border-t border-slate-100 pt-5">
+                  <h3 className="mb-2 text-sm font-bold text-slate-800">Dispute Resolution / Reopen Same Case</h3>
+                  <p className="mb-3 text-xs text-slate-500">
+                    Not satisfied? Reopen this exact grievance ID and escalate one level without creating a duplicate complaint.
+                  </p>
+                  <textarea
+                    rows={2}
+                    value={disputeReason}
+                    onChange={(e) => setDisputeReason(e.target.value)}
+                    placeholder="Explain why this resolution is disputed (min 5 chars)..."
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-teal-500"
+                  />
+                  <button
+                    type="button"
+                    disabled={disputing}
+                    onClick={submitDispute}
+                    className="mt-2 inline-flex items-center justify-center rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-60"
+                  >
+                    {disputing ? "Reopening..." : "Dispute & Escalate Case"}
+                  </button>
+                  {disputeMsg && (
+                    <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
+                      {disputeMsg}
+                    </div>
+                  )}
+                </div>
+              )}
               {tracking.work_orders?.length > 0 && (
                 <div className="mt-6 border-t border-slate-100 pt-5">
                   <h3 className="mb-3 text-sm font-bold text-slate-800">Department Work Orders</h3>

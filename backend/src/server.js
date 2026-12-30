@@ -17,6 +17,7 @@ const resolutionReviewRoutes = require("./routes/resolutionReviewRoutes");
 const slaRoutes = require("./routes/slaRoutes");
 const traceRoutes = require("./routes/traceRoutes");
 const publicDashboardRoutes = require("./routes/publicDashboardRoutes");
+const extensionRoutes = require("./routes/extensionRoutes");
 
 const app = express();
 
@@ -32,6 +33,7 @@ app.use("/api/resolution-review", resolutionReviewRoutes);
 app.use("/api/sla", slaRoutes);
 app.use("/api/trace", traceRoutes);
 app.use("/api/public", publicDashboardRoutes);
+app.use("/api/extensions", extensionRoutes);
 
 app.get("/api/health", (req, res) => {
   res.status(200).json({

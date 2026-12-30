@@ -2,6 +2,7 @@
 const mongoose = require("mongoose");
 const Grievance = require("../models/Grievance");
 const WorkOrder = require("../models/WorkOrder");
+const DepartmentTask = require("../models/DepartmentTask");
 const { createAuditLog } = require("../services/auditService");
 
 // Get pending resolution proposals for Admin or department Officer.
@@ -143,6 +144,22 @@ const approveResolution = async (req, res) => {
         throw error;
       }
 
+      // EXT-03: Parent grievance cannot be resolved until all mandatory linked tasks are completed.
+      const incompleteMandatoryTasks = await DepartmentTask.find({
+        grievance_id: grievanceId,
+        mandatory: true,
+        status: { $ne: "COMPLETED" },
+      }).session(session);
+
+      if (incompleteMandatoryTasks.length > 0) {
+        const pendingIds = incompleteMandatoryTasks.map((t) => t.task_id).join(", ");
+        const error = new Error(
+          `Cannot resolve grievance while mandatory linked tasks are incomplete: ${pendingIds}.`
+        );
+        error.statusCode = 409;
+        throw error;
+      }
+
       const now = new Date();
 
       const updatedGrievance = await Grievance.findOneAndUpdate(
@@ -201,6 +218,8 @@ const approveResolution = async (req, res) => {
         resolution_status: updatedGrievance.resolution_status,
         resolution_actor: updatedGrievance.resolution_actor,
         resolved_at: updatedGrievance.resolved_at,
+        resolution_reviewed_at: updatedGrievance.resolution_reviewed_at,
+        resolution_review_note: updatedGrievance.resolution_review_note,
       };
     });
 
@@ -421,8 +440,65 @@ const rejectResolution = async (req, res) => {
 };
 
 
+// Get completed/reviewed resolution history (APPROVED and REJECTED).
+const getResolutionHistory = async (req, res) => {
+  try {
+    const filter = {
+      resolution_status: { $in: ["APPROVED", "REJECTED"] },
+    };
+
+    if (req.user.role === "OFFICER") {
+      if (!req.user.department_id) {
+        return res.status(403).json({
+          success: false,
+          message: "Officer department is not configured.",
+        });
+      }
+      filter.$or = [
+        { assigned_department_id: req.user.department_id },
+        { department_id: req.user.department_id },
+      ];
+    }
+
+    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(50, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
+
+    const [items, total] = await Promise.all([
+      Grievance.find(filter)
+        .select(
+          "grievance_id ai_summary category_id subcategory priority assigned_department_id department_id resolution_text resolution_submitted_by resolution_submitted_at resolution_reviewed_at resolution_review_note resolution_actor resolved_at resolution_status status escalation_level"
+        )
+        .sort({ resolution_reviewed_at: -1, updatedAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      Grievance.countDocuments(filter),
+    ]);
+
+    return res.status(200).json({
+      success: true,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      },
+      count: items.length,
+      history: items,
+    });
+  } catch (error) {
+    console.error("Resolution history listing failed:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to retrieve resolution history.",
+    });
+  }
+};
+
+
 module.exports = {
   getPendingResolutions,
+  getResolutionHistory,
   approveResolution,
   rejectResolution,
 };

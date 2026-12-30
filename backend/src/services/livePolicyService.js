@@ -1,3 +1,5 @@
+const fs = require("fs");
+const path = require("path");
 const crypto = require("crypto");
 const PolicySnapshot = require("../models/PolicySnapshot");
 const Grievance = require("../models/Grievance");
@@ -165,6 +167,48 @@ const validatePolicyBundle = ({ departments, categories, localRules = [], fields
     fieldIds.add(fid);
     if (!validTypes.has(ftype)) {
       errors.push({ file: "fields.csv", row: row._row, reason: `Invalid field type: ${ftype}` });
+    }
+  }
+
+  // Cross-check category required_fields against fields.csv
+  if (fieldIds.size > 0) {
+    for (const row of categories) {
+      const reqStr = String(row.required_fields || "").trim();
+      if (!reqStr) continue;
+      const reqList = reqStr.split("|").map((s) => s.trim()).filter(Boolean);
+      for (const fid of reqList) {
+        if (!fieldIds.has(fid)) {
+          errors.push({
+            file: "grievance_category_master.csv",
+            row: row._row,
+            reason: `Unknown required field '${fid}' referenced by category ${row.category_id} (not defined in fields.csv)`,
+          });
+        }
+      }
+    }
+  }
+
+  // Validate evidence_mode & escalation_hours when present
+  const validEvidenceModes = new Set(["", "standard", "before_after", "officer_note"]);
+  for (const row of categories) {
+    const em = String(row.evidence_mode || "").trim().toLowerCase();
+    if (!validEvidenceModes.has(em)) {
+      errors.push({
+        file: "grievance_category_master.csv",
+        row: row._row,
+        reason: `Invalid evidence_mode '${row.evidence_mode}' on category ${row.category_id}`,
+      });
+    }
+    const esc = String(row.escalation_hours || "").trim();
+    if (esc) {
+      const parts = esc.split("|").map((n) => Number(n.trim()));
+      if (parts.length !== 2 || !parts.every((n) => Number.isFinite(n) && n > 0)) {
+        errors.push({
+          file: "grievance_category_master.csv",
+          row: row._row,
+          reason: `Invalid escalation_hours '${esc}' on category ${row.category_id} (expected positive 'supervisor|senior')`,
+        });
+      }
     }
   }
 
@@ -366,15 +410,43 @@ const activatePolicySnapshot = async ({
       !autoAllowed ||
       parseBool(rule?.require_review) === true;
 
+    const evidenceMode = String(cat.evidence_mode || "").trim().toLowerCase();
+    const normalizedEvidenceMode = ["before_after", "officer_note"].includes(evidenceMode)
+      ? evidenceMode
+      : "standard";
+    const escHours = parseEscalationHours(cat.escalation_hours);
+    const answerCheck = validateAnswersForRule(cat.required_fields, g.policy_answers || {}, fields);
+
+    // Record history without losing prior values or grievance ID
+    const prevRecord = {
+      changed_at: new Date(),
+      previous_version: g.policy_version || "V1",
+      new_version: version,
+      previous_department_id: g.assigned_department_id || g.department_id || null,
+      new_department_id: effectiveDept,
+      previous_sla_days: g.sla_days || null,
+      new_sla_days: effectiveSlaDays,
+      previous_sla_deadline: g.sla_deadline || null,
+      new_sla_deadline: newDeadline,
+      missing_required_fields: answerCheck.missing,
+    };
+
+    g.policy_version = version;
     g.department_id = effectiveDept;
     g.assigned_department_id = effectiveDept;
     g.sla_days = effectiveSlaDays;
     g.sla_deadline = newDeadline;
+    g.evidence_mode = normalizedEvidenceMode;
+    g.escalation_hours = escHours;
+    g.missing_required_fields = [...new Set([...answerCheck.missing, ...answerCheck.invalid])];
     g.sensitive = sensitive;
     g.identity_hiding = identityHiding;
     if (requireReview) {
       g.human_review_required = true;
     }
+    g.policy_change_history = Array.isArray(g.policy_change_history)
+      ? [...g.policy_change_history, prevRecord]
+      : [prevRecord];
     await g.save();
     reevaluatedCount += 1;
   }
@@ -403,10 +475,71 @@ const activatePolicySnapshot = async ({
   };
 };
 
+const loadPolicyFolderFromDisk = (folderPath) => {
+  const readCsv = (fileName) => {
+    const full = path.join(folderPath, fileName);
+    if (!fs.existsSync(full)) return "";
+    return fs.readFileSync(full, "utf8");
+  };
+  return {
+    departmentsCsv: readCsv("department_directory.csv"),
+    categoriesCsv: readCsv("grievance_category_master.csv"),
+    localRulesCsv: readCsv("local_rules.csv"),
+    fieldsCsv: readCsv("fields.csv"),
+  };
+};
+
+const getActivePolicyFieldsForCategory = async (categoryId, taluka = "") => {
+  const active = await PolicySnapshot.findOne({ is_active: true }).lean();
+  if (!active) {
+    return {
+      version: "V1",
+      required_fields: [],
+      field_definitions: [],
+      evidence_mode: "standard",
+      escalation_hours: { supervisor_hours: 24, senior_hours: 12 },
+      effective_department_id: null,
+      effective_sla_days: null,
+    };
+  }
+
+  const cat = (active.categories || []).find(
+    (c) => String(c.category_id).trim() === String(categoryId || "").trim()
+  );
+  const rule = (active.local_rules || []).find(
+    (r) =>
+      String(r.category_id).trim() === String(categoryId || "").trim() &&
+      String(r.taluka).trim().toLowerCase() === String(taluka || "").trim().toLowerCase()
+  );
+
+  const reqIds = cat
+    ? String(cat.required_fields || "")
+        .split("|")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+
+  const fieldDefs = (active.fields || []).filter((f) =>
+    reqIds.includes(String(f.field_id).trim())
+  );
+
+  return {
+    version: active.version,
+    required_fields: reqIds,
+    field_definitions: fieldDefs,
+    evidence_mode: cat?.evidence_mode || "standard",
+    escalation_hours: parseEscalationHours(cat?.escalation_hours),
+    effective_department_id: rule?.department_id || cat?.responsible_department_id || null,
+    effective_sla_days: Number(rule?.sla_days || cat?.sla_days || 0) || null,
+  };
+};
+
 module.exports = {
   parseCsvText,
   validatePolicyBundle,
   validateAnswersForRule,
   parseEscalationHours,
   activatePolicySnapshot,
+  loadPolicyFolderFromDisk,
+  getActivePolicyFieldsForCategory,
 };

@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import api from "../services/api";
 import { useAuth } from "../context/AuthContext";
 import HumanReviewQueue from "../components/HumanReviewQueue";
+import ExtensionsHub from "../components/ExtensionsHub";
 
 import {
   LayoutDashboard,
@@ -36,6 +37,7 @@ const menuItems = [
   { id: "duplicates", label: "Duplicate Review", icon: Tags },
   { id: "humanReviews", label: "Human Review Queue", icon: ShieldCheck },
   { id: "resolutionReviews", label: "Resolution Reviews", icon: ClipboardCheck },
+  { id: "extensions", label: "HackFusion Extensions", icon: ShieldCheck },
   { id: "settings", label: "System Settings", icon: Settings },
 ];
 
@@ -57,6 +59,7 @@ export default function AdminDashboard() {
   const [duplicateActionId, setDuplicateActionId] = useState(null);
 
   const [pendingResolutions, setPendingResolutions] = useState([]);
+  const [resolutionHistory, setResolutionHistory] = useState([]);
   const [resolutionReviewLoading, setResolutionReviewLoading] = useState(false);
   const [resolutionReviewError, setResolutionReviewError] = useState("");
   const [resolutionActionId, setResolutionActionId] = useState(null);
@@ -248,15 +251,17 @@ export default function AdminDashboard() {
       setResolutionReviewLoading(true);
       setResolutionReviewError("");
 
-      const response = await api.get(
-        "/resolution-review/pending?page=1&limit=20",
-      );
+      const [response, historyRes] = await Promise.all([
+        api.get("/resolution-review/pending?page=1&limit=20"),
+        api.get("/resolution-review/history?page=1&limit=20"),
+      ]);
 
       if (!response.data?.success) {
         throw new Error("Unable to load pending resolutions.");
       }
 
       setPendingResolutions(response.data.pending_resolutions || []);
+      setResolutionHistory(historyRes.data?.history || []);
     } catch (error) {
       console.error("Pending resolutions loading error:", error);
 
@@ -272,7 +277,7 @@ export default function AdminDashboard() {
 
   // Approve or reject an officer-submitted resolution.
   const reviewResolution = async (grievanceId, decision) => {
-    let reviewNote = "";
+    let reviewNote;
 
     if (decision === "approve") {
       const enteredNote = window.prompt(
@@ -1390,6 +1395,54 @@ export default function AdminDashboard() {
           ))}
         </div>
       )}
+      <div style={{ marginTop: 24 }}>
+        <div className="admin-panel-heading">
+          <div>
+            <h3>Resolved & Reviewed History</h3>
+            <p>{resolutionHistory.length} completed resolution review(s)</p>
+          </div>
+        </div>
+        {resolutionHistory.length === 0 ? (
+          <p className="admin-empty">No completed resolution reviews yet.</p>
+        ) : (
+          <div className="admin-table-wrap">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th>Grievance ID</th>
+                  <th>Department</th>
+                  <th>Grievance Status</th>
+                  <th>Decision</th>
+                  <th>Reviewed At</th>
+                  <th>Note</th>
+                </tr>
+              </thead>
+              <tbody>
+                {resolutionHistory.map((item) => (
+                  <tr key={item.grievance_id}>
+                    <td><strong>{item.grievance_id}</strong></td>
+                    <td>{item.assigned_department_id || item.department_id || "—"}</td>
+                    <td>
+                      <span
+                        className={`admin-status ${item.status === "RESOLVED" ? "active" : "medium"}`}
+                      >
+                        {item.status}
+                      </span>
+                    </td>
+                    <td><strong>{item.resolution_status}</strong></td>
+                    <td>
+                      {item.resolution_reviewed_at || item.resolved_at
+                        ? new Date(item.resolution_reviewed_at || item.resolved_at).toLocaleString()
+                        : "—"}
+                    </td>
+                    <td>{item.resolution_review_note || "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </section>
   );
 
@@ -1613,6 +1666,9 @@ export default function AdminDashboard() {
                   categories={categories}
                   officers={officers}
                 />
+              )}
+              {activePage === "extensions" && (
+                <ExtensionsHub mode="admin" defaultTab="policies" />
               )}
               {activePage === "settings" && renderSettings()}
             </>

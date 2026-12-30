@@ -66,10 +66,12 @@ export default function TraceViewer() {
   }, []);
 
   useEffect(() => {
-    if (routeTraceId) {
+    if (!routeTraceId) return undefined;
+    const timer = window.setTimeout(() => {
       setInputId(routeTraceId);
       void fetchTrace(routeTraceId);
-    }
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [routeTraceId, fetchTrace]);
 
   const handleSubmit = (e) => {

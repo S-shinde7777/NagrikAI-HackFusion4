@@ -50,38 +50,45 @@ const getDepartmentWorkOrders = async (req, res) => {
 
     const grievances = await Grievance.find({
       grievance_id: { $in: grievanceIds },
-      assigned_department_id: departmentId,
     })
       .select(
-        "grievance_id ai_summary category_id subcategory priority status createdAt sla_deadline human_review_required"
+        "grievance_id ai_summary category_id subcategory priority status createdAt sla_deadline human_review_required assigned_department_id department_id resolution_status resolution_text resolution_submitted_by resolution_submitted_at resolution_reviewed_at resolution_review_note resolved_at resolution_actor escalation_level escalation_deadline human_intervention_required evidence_mode policy_version"
       )
       .lean();
 
     const grievanceMap = new Map(
-      grievances.map((grievance) => [
-        grievance.grievance_id,
-        grievance,
-      ])
+      grievances
+        .filter(
+          (grievance) =>
+            grievance.assigned_department_id === departmentId ||
+            grievance.department_id === departmentId
+        )
+        .map((grievance) => [grievance.grievance_id, grievance])
     );
 
     const results = workOrders
       .filter((workOrder) =>
         grievanceMap.has(workOrder.grievance_id)
       )
-      .map((workOrder) => ({
-        work_order_id: workOrder.work_order_id,
-        department_id: workOrder.department_id,
-        department_name: workOrder.department_name,
-        assigned_officer: workOrder.assigned_officer,
-        task_description: workOrder.task_description,
-        priority: workOrder.priority,
-        status: workOrder.status,
-        due_date: workOrder.due_date,
-        createdAt: workOrder.createdAt,
-        grievance: grievanceMap.get(
-          workOrder.grievance_id
-        ),
-      }));
+      .map((workOrder) => {
+        const linkedGrievance = grievanceMap.get(workOrder.grievance_id);
+        return {
+          work_order_id: workOrder.work_order_id,
+          department_id: workOrder.department_id,
+          department_name: workOrder.department_name,
+          assigned_officer: workOrder.assigned_officer,
+          task_description: workOrder.task_description,
+          priority: workOrder.priority,
+          status: workOrder.status,
+          completion_note: workOrder.completion_note || null,
+          due_date: workOrder.due_date,
+          createdAt: workOrder.createdAt,
+          updatedAt: workOrder.updatedAt,
+          grievance_status: linkedGrievance?.status || null,
+          resolution_status: linkedGrievance?.resolution_status || null,
+          grievance: linkedGrievance,
+        };
+      });
 
     return res.status(200).json({
       success: true,
