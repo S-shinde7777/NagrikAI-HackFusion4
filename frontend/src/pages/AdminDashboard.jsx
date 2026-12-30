@@ -18,6 +18,7 @@ import {
   X,
   TrendingUp,
   CheckCircle2,
+  ClipboardCheck,
   Power,
   Pencil,
   LogOut,
@@ -32,6 +33,7 @@ const menuItems = [
   { id: "categories", label: "Categories", icon: Tags },
   { id: "sla", label: "SLA Configuration", icon: Clock3 },
   { id: "duplicates", label: "Duplicate Review", icon: Tags },
+  { id: "resolutionReviews", label: "Resolution Reviews", icon: ClipboardCheck },
   { id: "settings", label: "System Settings", icon: Settings },
 ];
 
@@ -51,6 +53,11 @@ export default function AdminDashboard() {
   const [duplicatePage, setDuplicatePage] = useState(1);
   const [duplicatePagination, setDuplicatePagination] = useState(null);
   const [duplicateActionId, setDuplicateActionId] = useState(null);
+
+  const [pendingResolutions, setPendingResolutions] = useState([]);
+  const [resolutionReviewLoading, setResolutionReviewLoading] = useState(false);
+  const [resolutionReviewError, setResolutionReviewError] = useState("");
+  const [resolutionActionId, setResolutionActionId] = useState(null);
 
   const [slaOverview, setSlaOverview] = useState(null);
   const [slaGeneratedAt, setSlaGeneratedAt] = useState(null);
@@ -230,6 +237,100 @@ export default function AdminDashboard() {
       );
     } finally {
       setDuplicateActionId(null);
+    }
+  };
+
+  // Load pending resolution proposals from the backend.
+  const loadPendingResolutions = async () => {
+    try {
+      setResolutionReviewLoading(true);
+      setResolutionReviewError("");
+
+      const response = await api.get(
+        "/resolution-review/pending?page=1&limit=20",
+      );
+
+      if (!response.data?.success) {
+        throw new Error("Unable to load pending resolutions.");
+      }
+
+      setPendingResolutions(response.data.pending_resolutions || []);
+    } catch (error) {
+      console.error("Pending resolutions loading error:", error);
+
+      setResolutionReviewError(
+        error.response?.data?.message ||
+          error.message ||
+          "Failed to load pending resolutions.",
+      );
+    } finally {
+      setResolutionReviewLoading(false);
+    }
+  };
+
+  // Approve or reject an officer-submitted resolution.
+  const reviewResolution = async (grievanceId, decision) => {
+    let reviewNote = "";
+
+    if (decision === "approve") {
+      const enteredNote = window.prompt(
+        "Optional approval note (maximum 1000 characters):",
+      );
+
+      if (enteredNote === null) return;
+
+      if (enteredNote.trim().length > 1000) {
+        showNotice("Approval note cannot exceed 1000 characters.");
+        return;
+      }
+
+      reviewNote = enteredNote.trim();
+    } else {
+      const enteredNote = window.prompt(
+        "Enter the rejection reason (10?1000 characters):",
+      );
+
+      if (enteredNote === null) return;
+
+      if (
+        enteredNote.trim().length < 10 ||
+        enteredNote.trim().length > 1000
+      ) {
+        showNotice("Rejection reason must contain 10?1000 characters.");
+        return;
+      }
+
+      reviewNote = enteredNote.trim();
+    }
+
+    try {
+      setResolutionActionId(grievanceId);
+      setResolutionReviewError("");
+
+      const response = await api.patch(
+        `/resolution-review/${encodeURIComponent(grievanceId)}/${decision}`,
+        { review_note: reviewNote },
+      );
+
+      if (!response.data?.success) {
+        throw new Error("Resolution review action failed.");
+      }
+
+      showNotice(
+        response.data.message || "Resolution review completed.",
+      );
+
+      await loadPendingResolutions();
+    } catch (error) {
+      console.error("Resolution review action error:", error);
+
+      setResolutionReviewError(
+        error.response?.data?.message ||
+          error.message ||
+          "Unable to complete resolution review.",
+      );
+    } finally {
+      setResolutionActionId(null);
     }
   };
 
@@ -1180,6 +1281,116 @@ export default function AdminDashboard() {
     </section>
   );
 
+  const renderResolutionReviews = () => (
+    <section className="admin-panel">
+      <div className="admin-panel-heading">
+        <div>
+          <h3>Pending Resolution Reviews</h3>
+          <p>
+            Review officer-submitted resolutions before closing grievances.
+          </p>
+        </div>
+
+        <button
+          className="admin-primary-btn"
+          onClick={loadPendingResolutions}
+          disabled={resolutionReviewLoading}
+        >
+          {resolutionReviewLoading ? "Refreshing..." : "Refresh"}
+        </button>
+      </div>
+
+      {resolutionReviewError && (
+        <div className="admin-note">
+          <p>{resolutionReviewError}</p>
+        </div>
+      )}
+
+      {resolutionReviewLoading ? (
+        <p className="admin-empty">Loading pending resolutions...</p>
+      ) : pendingResolutions.length === 0 ? (
+        <p className="admin-empty">
+          No pending resolution reviews found.
+        </p>
+      ) : (
+        <div className="admin-card-grid">
+          {pendingResolutions.map((item) => (
+            <div className="admin-panel" key={item.grievance_id}>
+              <div className="admin-panel-heading">
+                <div>
+                  <h3>{item.grievance_id}</h3>
+                  <p>
+                    {item.category_id || "Category unavailable"}
+                    {item.subcategory ? ` ? ${item.subcategory}` : ""}
+                  </p>
+                </div>
+
+                <span className="admin-status medium">
+                  Pending Review
+                </span>
+              </div>
+
+              <div className="admin-resolution-details">
+                <p>
+                  <strong>Priority:</strong>{" "}
+                  {item.priority || "Not specified"}
+                </p>
+
+                <p>
+                  <strong>Department:</strong>{" "}
+                  {item.assigned_department_id || "Not assigned"}
+                </p>
+
+                <p>
+                  <strong>Submitted:</strong>{" "}
+                  {item.resolution_submitted_at
+                    ? new Date(item.resolution_submitted_at).toLocaleString()
+                    : "Date unavailable"}
+                </p>
+
+                <div className="admin-resolution-text">
+                  <strong>Grievance Summary</strong>
+                  <p>{item.ai_summary || "No summary available."}</p>
+                </div>
+
+                <div className="admin-resolution-text">
+                  <strong>Officer's Submitted Resolution</strong>
+                  <p>
+                    {item.resolution_text || "No resolution text available."}
+                  </p>
+                </div>
+              </div>
+
+              <div className="admin-row-actions admin-resolution-actions">
+                <button
+                  className="admin-primary-btn"
+                  disabled={resolutionActionId === item.grievance_id}
+                  onClick={() =>
+                    reviewResolution(item.grievance_id, "approve")
+                  }
+                >
+                  {resolutionActionId === item.grievance_id
+                    ? "Processing..."
+                    : "Approve Resolution"}
+                </button>
+
+                <button
+                  className="admin-primary-btn"
+                  disabled={resolutionActionId === item.grievance_id}
+                  onClick={() =>
+                    reviewResolution(item.grievance_id, "reject")
+                  }
+                >
+                  Reject Resolution
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+
   const renderSettings = () => (
     <section className="admin-panel">
       <div className="admin-panel-heading">
@@ -1281,6 +1492,10 @@ export default function AdminDashboard() {
 
                   if (item.id === "duplicates") {
                     void loadDuplicateGroups(1);
+                  }
+
+                  if (item.id === "resolutionReviews") {
+                    void loadPendingResolutions();
                   }
 
                   if (item.id === "sla") {
@@ -1389,6 +1604,7 @@ export default function AdminDashboard() {
               {activePage === "categories" && renderCategories()}
               {activePage === "sla" && renderSLA()}
               {activePage === "duplicates" && renderDuplicates()}
+              {activePage === "resolutionReviews" && renderResolutionReviews()}
               {activePage === "settings" && renderSettings()}
             </>
           )}

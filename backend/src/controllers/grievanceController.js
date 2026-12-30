@@ -1,5 +1,7 @@
 
 const Grievance = require("../models/Grievance");
+const AuditLog = require("../models/AuditLog");
+const { executeAutonomousAction } = require("../agents/autonomousActionAgent");
 
 const {
   evaluateGrievancePolicy,
@@ -153,6 +155,37 @@ const confirmGrievance = async (req, res) => {
       throw operationError;
     }
 
+
+
+    // Step 11: Execute autonomous action only after successful citizen confirmation.
+    let autonomousActionResult = null;
+    let autonomousActionStatus = humanReviewRequired ? "NOT_REQUIRED" : "FAILED";
+
+    if (!humanReviewRequired) {
+      try {
+        const draftAudit = await AuditLog.findOne({
+          entity_type: "GRIEVANCE",
+          entity_id: grievance.grievance_id,
+          action: "GRIEVANCE_DRAFT_CREATED",
+        }).sort({ createdAt: 1 }).select("trace_id");
+
+        autonomousActionResult = await executeAutonomousAction({
+          grievance_id: grievance.grievance_id,
+          trace_id: draftAudit?.trace_id || null,
+        });
+
+        autonomousActionStatus =
+          autonomousActionResult?.success === true ? "SUCCESS" : "FAILED";
+      } catch (autonomousError) {
+        console.error(
+          "Autonomous action execution failed after citizen confirmation:",
+          autonomousError
+        );
+
+        // Citizen confirmation remains valid; do not roll it back.
+        autonomousActionStatus = "FAILED";
+      }
+    }
 
     return res.status(200).json({
       success: true,
