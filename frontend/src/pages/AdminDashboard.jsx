@@ -1,5 +1,4 @@
-﻿
-import { useEffect, useState } from "react";
+﻿import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../services/api";
 import { useAuth } from "../context/AuthContext";
@@ -32,6 +31,7 @@ const menuItems = [
   { id: "departments", label: "Departments", icon: Building2 },
   { id: "categories", label: "Categories", icon: Tags },
   { id: "sla", label: "SLA Configuration", icon: Clock3 },
+  { id: "duplicates", label: "Duplicate Review", icon: Tags },
   { id: "settings", label: "System Settings", icon: Settings },
 ];
 
@@ -45,6 +45,22 @@ export default function AdminDashboard() {
   const [officers, setOfficers] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [categories, setCategories] = useState([]);
+  const [duplicateGroups, setDuplicateGroups] = useState([]);
+  const [duplicateLoading, setDuplicateLoading] = useState(false);
+  const [duplicateError, setDuplicateError] = useState("");
+  const [duplicatePage, setDuplicatePage] = useState(1);
+  const [duplicatePagination, setDuplicatePagination] = useState(null);
+  const [duplicateActionId, setDuplicateActionId] = useState(null);
+
+  const [slaOverview, setSlaOverview] = useState(null);
+  const [slaGeneratedAt, setSlaGeneratedAt] = useState(null);
+  const [slaLoading, setSlaLoading] = useState(false);
+  const [slaMonitoring, setSlaMonitoring] = useState(false);
+  const [slaError, setSlaError] = useState("");
+
+  const [predictiveData, setPredictiveData] = useState(null);
+  const [predictiveLoading, setPredictiveLoading] = useState(false);
+  const [predictiveError, setPredictiveError] = useState("");
 
   const [loadingData, setLoadingData] = useState(true);
   const [apiError, setApiError] = useState("");
@@ -63,11 +79,6 @@ export default function AdminDashboard() {
     department_id: "",
   });
 
-  const [slaDays, setSlaDays] = useState({
-    High: 2,
-    Medium: 5,
-    Low: 7,
-  });
 
   const [settings, setSettings] = useState({
     notifications: true,
@@ -82,15 +93,12 @@ export default function AdminDashboard() {
       setLoadingData(true);
       setApiError("");
 
-      const [
-        officerResponse,
-        departmentResponse,
-        categoryResponse,
-      ] = await Promise.all([
-        api.get("/admin/officers"),
-        api.get("/departments"),
-        api.get("/categories"),
-      ]);
+      const [officerResponse, departmentResponse, categoryResponse] =
+        await Promise.all([
+          api.get("/admin/officers"),
+          api.get("/departments"),
+          api.get("/categories"),
+        ]);
 
       if (
         !officerResponse.data?.success ||
@@ -100,43 +108,40 @@ export default function AdminDashboard() {
         throw new Error("Unable to load admin dashboard data.");
       }
 
-      const formattedOfficers = (
-        officerResponse.data.officers || []
-      ).map((officer) => ({
-        id: officer._id,
-        name: officer.name,
-        email: officer.email,
-        department: officer.department_name,
-        department_id: officer.department_id,
-        status: officer.is_active ? "Active" : "Inactive",
-      }));
+      const formattedOfficers = (officerResponse.data.officers || []).map(
+        (officer) => ({
+          id: officer._id,
+          name: officer.name,
+          email: officer.email,
+          department: officer.department_name,
+          department_id: officer.department_id,
+          status: officer.is_active ? "Active" : "Inactive",
+        }),
+      );
 
-      const formattedDepartments = (
-        departmentResponse.data.data || []
-      ).map((department) => ({
-        id: department.department_id,
-        department_id: department.department_id,
-        name: department.department_name,
-        service_scope: department.service_scope || "",
-        officers: formattedOfficers.filter(
-          (officer) =>
-            officer.department_id === department.department_id
-        ).length,
-      }));
+      const formattedDepartments = (departmentResponse.data.data || []).map(
+        (department) => ({
+          id: department.department_id,
+          department_id: department.department_id,
+          name: department.department_name,
+          service_scope: department.service_scope || "",
+          officers: formattedOfficers.filter(
+            (officer) => officer.department_id === department.department_id,
+          ).length,
+        }),
+      );
 
-      const formattedCategories = (
-        categoryResponse.data.data || []
-      ).map((category) => ({
-        id: category.category_id,
-        category_id: category.category_id,
-        category: category.category,
-        subcategory: category.subcategory,
-        responsible_department_id:
-          category.responsible_department_id,
-        responsible_department:
-          category.responsible_department,
-        sla_days: category.sla_days,
-      }));
+      const formattedCategories = (categoryResponse.data.data || []).map(
+        (category) => ({
+          id: category.category_id,
+          category_id: category.category_id,
+          category: category.category,
+          subcategory: category.subcategory,
+          responsible_department_id: category.responsible_department_id,
+          responsible_department: category.responsible_department,
+          sla_days: category.sla_days,
+        }),
+      );
 
       setOfficers(formattedOfficers);
       setDepartments(formattedDepartments);
@@ -147,10 +152,155 @@ export default function AdminDashboard() {
       setApiError(
         error.response?.data?.message ||
           error.message ||
-          "Failed to load dashboard data."
+          "Failed to load dashboard data.",
       );
     } finally {
       setLoadingData(false);
+    }
+  };
+
+  // Load pending duplicate groups from backend.
+  const loadDuplicateGroups = async (page = duplicatePage) => {
+    try {
+      setDuplicateLoading(true);
+      setDuplicateError("");
+
+      const response = await api.get(
+        `/admin/duplicate-groups?page=${page}&limit=10`,
+      );
+
+      if (!response.data?.success) {
+        throw new Error("Unable to load duplicate groups.");
+      }
+
+      setDuplicateGroups(response.data.groups || []);
+      setDuplicatePagination(response.data.pagination || null);
+      setDuplicatePage(page);
+    } catch (error) {
+      console.error("Duplicate groups loading error:", error);
+
+      setDuplicateError(
+        error.response?.data?.message ||
+          error.message ||
+          "Failed to load duplicate groups.",
+      );
+    } finally {
+      setDuplicateLoading(false);
+    }
+  };
+
+  // Review a duplicate group.
+  const reviewDuplicateGroup = async (groupId, decision) => {
+    const reviewNote = window.prompt(
+      `Optional review note for ${decision.toLowerCase()} (max 500 characters):`,
+    );
+
+    if (reviewNote === null) return;
+
+    if (reviewNote.length > 500) {
+      showNotice("Review note cannot exceed 500 characters.");
+      return;
+    }
+
+    try {
+      setDuplicateActionId(groupId);
+      setDuplicateError("");
+
+      const response = await api.patch(
+        `/admin/duplicate-groups/${encodeURIComponent(groupId)}/review`,
+        {
+          decision,
+          review_note: reviewNote.trim(),
+        },
+      );
+
+      if (!response.data?.success) {
+        throw new Error("Duplicate group review failed.");
+      }
+
+      showNotice(response.data.message || "Duplicate group reviewed.");
+      await loadDuplicateGroups(duplicatePage);
+    } catch (error) {
+      console.error("Duplicate review error:", error);
+
+      setDuplicateError(
+        error.response?.data?.message ||
+          error.message ||
+          "Unable to review duplicate group.",
+      );
+    } finally {
+      setDuplicateActionId(null);
+    }
+  };
+
+  const loadSLAData = async () => {
+    try {
+      setSlaLoading(true);
+      setSlaError("");
+
+      const response = await api.get("/sla/overview");
+
+      if (!response.data?.success) {
+        throw new Error("Unable to load SLA overview.");
+      }
+
+      setSlaOverview(response.data.data || null);
+      setSlaGeneratedAt(response.data.generated_at || null);
+    } catch (error) {
+      setSlaError(
+        error.response?.data?.message ||
+          error.message ||
+          "Failed to load SLA overview.",
+      );
+    } finally {
+      setSlaLoading(false);
+    }
+  };
+
+  const runSLAMonitor = async () => {
+    try {
+      setSlaMonitoring(true);
+      setSlaError("");
+
+      const response = await api.post("/sla/monitor");
+
+      if (!response.data?.success) {
+        throw new Error("SLA monitoring failed.");
+      }
+
+      await loadSLAData();
+      showNotice(response.data.message || "SLA monitoring completed.");
+    } catch (error) {
+      setSlaError(
+        error.response?.data?.message ||
+          error.message ||
+          "Unable to run SLA monitoring.",
+      );
+    } finally {
+      setSlaMonitoring(false);
+    }
+  };
+
+  const loadPredictiveAnalysis = async () => {
+    try {
+      setPredictiveLoading(true);
+      setPredictiveError("");
+
+      const response = await api.get("/sla/predictive-analysis");
+
+      if (!response.data?.success) {
+        throw new Error("Unable to load predictive analysis.");
+      }
+
+      setPredictiveData(response.data.data || null);
+    } catch (error) {
+      setPredictiveError(
+        error.response?.data?.message ||
+          error.message ||
+          "Failed to load predictive analysis.",
+      );
+    } finally {
+      setPredictiveLoading(false);
     }
   };
 
@@ -217,7 +367,7 @@ export default function AdminDashboard() {
       if (editingId) {
         const response = await api.patch(
           `/admin/officers/${editingId}/department`,
-          { department_id: form.department_id }
+          { department_id: form.department_id },
         );
 
         if (!response.data?.success) {
@@ -250,7 +400,7 @@ export default function AdminDashboard() {
       showNotice(
         error.response?.data?.message ||
           error.message ||
-          "Unable to save Officer."
+          "Unable to save Officer.",
       );
     } finally {
       setActionLoading(false);
@@ -263,7 +413,7 @@ export default function AdminDashboard() {
     const confirmed = window.confirm(
       `Are you sure you want to ${
         newStatus ? "activate" : "deactivate"
-      } ${officer.name}'s account?`
+      } ${officer.name}'s account?`,
     );
 
     if (!confirmed) return;
@@ -271,10 +421,9 @@ export default function AdminDashboard() {
     try {
       setActionLoading(true);
 
-      const response = await api.patch(
-        `/admin/officers/${officer.id}/status`,
-        { is_active: newStatus }
-      );
+      const response = await api.patch(`/admin/officers/${officer.id}/status`, {
+        is_active: newStatus,
+      });
 
       if (!response.data?.success) {
         throw new Error("Officer status update failed.");
@@ -285,14 +434,13 @@ export default function AdminDashboard() {
       showNotice(
         newStatus
           ? "Officer account activated successfully."
-          : "Officer account deactivated successfully."
+          : "Officer account deactivated successfully.",
       );
     } catch (error) {
       console.error("Officer status error:", error);
 
       showNotice(
-        error.response?.data?.message ||
-          "Unable to update Officer status."
+        error.response?.data?.message || "Unable to update Officer status.",
       );
     } finally {
       setActionLoading(false);
@@ -302,7 +450,7 @@ export default function AdminDashboard() {
   const filteredOfficers = officers.filter((officer) =>
     `${officer.name} ${officer.email} ${officer.department}`
       .toLowerCase()
-      .includes(search.toLowerCase())
+      .includes(search.toLowerCase()),
   );
 
   const filteredCategories = categories.filter((category) =>
@@ -315,12 +463,10 @@ export default function AdminDashboard() {
     ]
       .join(" ")
       .toLowerCase()
-      .includes(categorySearch.toLowerCase())
+      .includes(categorySearch.toLowerCase()),
   );
 
-  const pageTitle = menuItems.find(
-    (item) => item.id === activePage
-  )?.label;
+  const pageTitle = menuItems.find((item) => item.id === activePage)?.label;
 
   const handleLogout = () => {
     logout();
@@ -332,14 +478,10 @@ export default function AdminDashboard() {
       <div className="admin-welcome">
         <div>
           <h2>Dashboard Overview</h2>
-          <p>
-            Monitor and manage your NagrikAI grievance redressal system.
-          </p>
+          <p>Monitor and manage your NagrikAI grievance redressal system.</p>
         </div>
 
-        <span className="admin-workspace-badge">
-          ADMIN WORKSPACE
-        </span>
+        <span className="admin-workspace-badge">ADMIN WORKSPACE</span>
       </div>
 
       <div className="admin-stats">
@@ -367,9 +509,9 @@ export default function AdminDashboard() {
         <Stat
           icon={CheckCircle2}
           title="Active Officers"
-          value={officers.filter(
-            (officer) => officer.status === "Active"
-          ).length}
+          value={
+            officers.filter((officer) => officer.status === "Active").length
+          }
           color="green"
         />
       </div>
@@ -391,9 +533,7 @@ export default function AdminDashboard() {
           </div>
 
           {officers.length === 0 ? (
-            <p className="admin-empty">
-              No officer accounts created yet.
-            </p>
+            <p className="admin-empty">No officer accounts created yet.</p>
           ) : (
             officers.slice(0, 4).map((officer) => (
               <div className="admin-overview-officer" key={officer.id}>
@@ -442,9 +582,8 @@ export default function AdminDashboard() {
         <div>
           <strong>Safety and governance</strong>
           <p>
-            Human review, identity protection and manual officer
-            decisions must be respected. AI must not automatically
-            close sensitive grievances.
+            Human review, identity protection and manual officer decisions must
+            be respected. AI must not automatically close sensitive grievances.
           </p>
         </div>
       </section>
@@ -456,9 +595,7 @@ export default function AdminDashboard() {
       <div className="admin-panel-heading admin-management-heading">
         <div>
           <h3>Officer Management</h3>
-          <p>
-            Create officer accounts and manage their department and status.
-          </p>
+          <p>Create officer accounts and manage their department and status.</p>
         </div>
 
         <button
@@ -496,10 +633,14 @@ export default function AdminDashboard() {
           <tbody>
             {filteredOfficers.map((officer) => (
               <tr key={officer.id}>
-                <td><strong>{officer.name}</strong></td>
+                <td>
+                  <strong>{officer.name}</strong>
+                </td>
                 <td>{officer.email}</td>
                 <td>{officer.department}</td>
-                <td><Status value={officer.status} /></td>
+                <td>
+                  <Status value={officer.status} />
+                </td>
                 <td>
                   <div className="admin-row-actions">
                     <button
@@ -556,10 +697,7 @@ export default function AdminDashboard() {
 
       <div className="admin-card-grid">
         {departments.map((department) => (
-          <div
-            className="admin-department-card"
-            key={department.department_id}
-          >
+          <div className="admin-department-card" key={department.department_id}>
             <div className="admin-dept-icon">
               <Building2 />
             </div>
@@ -567,9 +705,7 @@ export default function AdminDashboard() {
             <h3>{department.name}</h3>
             <p>{department.department_id}</p>
 
-            {department.service_scope && (
-              <p>{department.service_scope}</p>
-            )}
+            {department.service_scope && <p>{department.service_scope}</p>}
 
             <strong>{department.officers} Officers</strong>
           </div>
@@ -591,9 +727,7 @@ export default function AdminDashboard() {
       <div className="admin-panel-heading admin-management-heading">
         <div>
           <h3>Grievance Categories</h3>
-          <p>
-            All categories retrieved from the NagrikAI backend database.
-          </p>
+          <p>All categories retrieved from the NagrikAI backend database.</p>
         </div>
 
         <span className="admin-workspace-badge">
@@ -608,9 +742,7 @@ export default function AdminDashboard() {
           <input
             placeholder="Search ID, category, subcategory or department..."
             value={categorySearch}
-            onChange={(event) =>
-              setCategorySearch(event.target.value)
-            }
+            onChange={(event) => setCategorySearch(event.target.value)}
           />
         </div>
       </div>
@@ -671,50 +803,379 @@ export default function AdminDashboard() {
     </section>
   );
 
-  const renderSLA = () => (
+  const renderSLA = () => {
+    const overviewCards = [
+      { label: "Total Monitored", value: slaOverview?.total ?? 0 },
+      { label: "Overdue", value: slaOverview?.overdue ?? 0 },
+      { label: "Due Today", value: slaOverview?.due_today ?? 0 },
+      { label: "Due Soon", value: slaOverview?.due_soon ?? 0 },
+      { label: "Within SLA", value: slaOverview?.within_sla ?? 0 },
+      { label: "Not Available", value: slaOverview?.not_available ?? 0 },
+    ];
+
+    const riskSummary = predictiveData?.risk_summary;
+    const insights = predictiveData?.intelligence_insights;
+    const visibleRiskAlerts = (predictiveData?.risk_alerts || []).filter(
+      (alert) => !alert.protected_record,
+    );
+
+    return (
+      <>
+        <section className="admin-panel">
+          <div className="admin-panel-heading">
+            <div>
+              <h3>Live SLA Monitoring</h3>
+              <p>
+                Backend-generated service-level status for active citizen-confirmed grievances.
+              </p>
+            </div>
+
+            <button
+              className="admin-primary-btn"
+              onClick={runSLAMonitor}
+              disabled={slaMonitoring || slaLoading}
+            >
+              {slaMonitoring ? "Monitoring..." : "Run SLA Monitor"}
+            </button>
+          </div>
+
+          {slaError && (
+            <div className="admin-note">
+              <ShieldCheck size={22} />
+              <p>{slaError}</p>
+            </div>
+          )}
+
+          {slaLoading ? (
+            <p className="admin-empty">Loading SLA overview...</p>
+          ) : slaOverview ? (
+            <>
+              <div className="admin-card-grid">
+                {overviewCards.map((item) => (
+                  <div className="admin-panel" key={item.label}>
+                    <p>{item.label}</p>
+                    <h2>{item.value}</h2>
+                  </div>
+                ))}
+              </div>
+
+              <p className="admin-footnote">
+                Last generated:{" "}
+                {slaGeneratedAt
+                  ? new Date(slaGeneratedAt).toLocaleString()
+                  : "Not available"}
+              </p>
+            </>
+          ) : (
+            <p className="admin-empty">
+              SLA overview is not available. Try refreshing.
+            </p>
+          )}
+
+          <div className="admin-panel-heading">
+            <div>
+              <h3>Predictive Intelligence</h3>
+              <p>
+                AI-assisted operational risk indicators and recurring grievance patterns.
+              </p>
+            </div>
+
+            <button
+              className="admin-primary-btn"
+              onClick={loadPredictiveAnalysis}
+              disabled={predictiveLoading}
+            >
+              {predictiveLoading ? "Analyzing..." : "Run Predictive Analysis"}
+            </button>
+          </div>
+
+          {predictiveError && (
+            <div className="admin-note">
+              <p>{predictiveError}</p>
+            </div>
+          )}
+
+          {predictiveLoading ? (
+            <p className="admin-empty">Analyzing grievance patterns...</p>
+          ) : predictiveData ? (
+            <>
+              <div className="admin-card-grid">
+                {[
+                  ["Open Grievances", riskSummary?.total_open_grievances],
+                  ["Overdue", riskSummary?.overdue_count],
+                  ["Due Today", riskSummary?.due_today_count],
+                  ["Due Soon", riskSummary?.due_soon_count],
+                  ["High / Critical Risk", riskSummary?.high_or_critical_risk_count],
+                  ["Recurring Patterns", riskSummary?.recurring_pattern_count],
+                ].map(([label, value]) => (
+                  <div className="admin-panel" key={label}>
+                    <p>{label}</p>
+                    <h2>{value ?? 0}</h2>
+                  </div>
+                ))}
+              </div>
+
+              <div className="admin-panel">
+                <div className="admin-panel-heading">
+                  <div>
+                    <h3>AI Intelligence Insights</h3>
+                    <p>
+                      Analysis window: {predictiveData.analysis_window_days ?? "N/A"} days
+                    </p>
+                  </div>
+                </div>
+
+                <p>{insights?.summary || "No summary available."}</p>
+
+                {insights?.recommendations?.length > 0 && (
+                  <>
+                    <h4>Recommendations</h4>
+                    <ul>
+                      {insights.recommendations.map((item, index) => (
+                        <li key={index}>{item}</li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+
+                {insights?.limitations?.length > 0 && (
+                  <>
+                    <h4>Limitations</h4>
+                    <ul>
+                      {insights.limitations.map((item, index) => (
+                        <li key={index}>{item}</li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </div>
+
+              <div className="admin-panel">
+                <div className="admin-panel-heading">
+                  <div>
+                    <h3>Recurring Grievance Patterns</h3>
+                    <p>Repeated category and locality combinations.</p>
+                  </div>
+                </div>
+
+                {(predictiveData.recurring_patterns || []).length === 0 ? (
+                  <p className="admin-empty">No recurring patterns detected.</p>
+                ) : (
+                  <div className="admin-table-wrap">
+                    <table className="admin-table">
+                      <thead>
+                        <tr>
+                          <th>Category</th>
+                          <th>Taluka</th>
+                          <th>Complaint Count</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {predictiveData.recurring_patterns.map((pattern, index) => (
+                          <tr key={`${pattern.category_id}-${pattern.taluka || pattern.broad_location_taluka}-${index}`}>
+                            <td>{pattern.category_id || "N/A"}</td>
+                            <td>{pattern.taluka || pattern.broad_location_taluka || "N/A"}</td>
+                            <td>{pattern.complaint_count ?? 0}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              <div className="admin-panel">
+                <div className="admin-panel-heading">
+                  <div>
+                    <h3>Individual Risk Indicators</h3>
+                    <p>Operational risk scores, not guaranteed predictions.</p>
+                  </div>
+                </div>
+
+                {visibleRiskAlerts.length === 0 ? (
+                  <p className="admin-empty">
+                    No non-protected individual risk alerts available.
+                  </p>
+                ) : (
+                  <div className="admin-table-wrap">
+                    <table className="admin-table">
+                      <thead>
+                        <tr>
+                          <th>Grievance</th>
+                          <th>Risk Level</th>
+                          <th>Risk Score</th>
+                          <th>SLA Status</th>
+                          <th>Days Remaining</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {visibleRiskAlerts.map((alert, index) => (
+                          <tr key={alert.grievance_id || index}>
+                            <td>{alert.grievance_id || "N/A"}</td>
+                            <td>
+                              <span className={`admin-status ${(alert.risk_level || "").toLowerCase()}`}>
+                                {alert.risk_level || "N/A"}
+                              </span>
+                            </td>
+                            <td>{alert.risk_score ?? "N/A"}</td>
+                            <td>{alert.sla_status || "N/A"}</td>
+                            <td>{alert.days_remaining ?? "N/A"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              <p className="admin-footnote">
+                Generated by {predictiveData.agent_name || "Predictive Intelligence Agent"}.
+                Risk indicators support administrative review and do not replace human decisions.
+              </p>
+            </>
+          ) : (
+            <p className="admin-empty">
+              Predictive analysis has not been loaded yet.
+            </p>
+          )}
+        </section>
+      </>
+    );
+  };
+  const renderDuplicates = () => (
     <section className="admin-panel">
       <div className="admin-panel-heading">
         <div>
-          <h3>SLA Configuration</h3>
+          <h3>Duplicate Grievance Review</h3>
           <p>
-            Local preferences. Actual category SLA values are
-            displayed in the Categories section.
+            Review AI-detected duplicate grievance groups before confirming or
+            rejecting them.
           </p>
         </div>
+
+        <button
+          className="admin-primary-btn"
+          onClick={() => loadDuplicateGroups(duplicatePage)}
+          disabled={duplicateLoading}
+        >
+          {duplicateLoading ? "Refreshing..." : "Refresh"}
+        </button>
       </div>
 
-      <div className="admin-sla-list">
-        {Object.entries(slaDays).map(([priority, days]) => (
-          <div className="admin-sla-row" key={priority}>
-            <div>
-              <strong>{priority} Priority</strong>
-              <small>Local configuration value</small>
-            </div>
+      {duplicateError && (
+        <div className="admin-note">
+          <p>{duplicateError}</p>
+        </div>
+      )}
 
-            <div className="admin-sla-input">
-              <input
-                type="number"
-                min="1"
-                max="365"
-                value={days}
-                onChange={(event) =>
-                  setSlaDays((prev) => ({
-                    ...prev,
-                    [priority]: Math.max(
-                      1,
-                      Math.min(365, Number(event.target.value))
-                    ),
-                  }))
-                }
-              />
-              <span>Days</span>
+      {duplicateLoading ? (
+        <p className="admin-empty">Loading duplicate groups...</p>
+      ) : duplicateGroups.length === 0 ? (
+        <p className="admin-empty">No pending duplicate groups found.</p>
+      ) : (
+        <div className="admin-card-grid">
+          {duplicateGroups.map((group) => (
+            <div className="admin-panel" key={group.duplicate_group_id}>
+              <div className="admin-panel-heading">
+                <div>
+                  <h3>Group: {group.duplicate_group_id}</h3>
+                  <p>{group.member_count} grievance members</p>
+                </div>
+
+                <span className="admin-status medium">Pending Review</span>
+              </div>
+
+              <div className="admin-table-wrap">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Grievance ID</th>
+                      <th>Category</th>
+                      <th>Status</th>
+                      <th>Location</th>
+                    </tr>
+                  </thead>
+
+                  <tbody>
+                    {group.members.map((member) => (
+                      <tr key={member.grievance_id}>
+                        <td>
+                          <strong>{member.grievance_id}</strong>
+                        </td>
+
+                        <td>{member.category_id || "N/A"}</td>
+
+                        <td>{member.status || "N/A"}</td>
+
+                        <td>
+                          {[
+                            member.broad_location_locality,
+                            member.broad_location_taluka,
+                          ]
+                            .filter(Boolean)
+                            .join(", ") || "Not specified"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="admin-row-actions">
+                <button
+                  className="admin-primary-btn"
+                  disabled={duplicateActionId === group.duplicate_group_id}
+                  onClick={() =>
+                    reviewDuplicateGroup(group.duplicate_group_id, "CONFIRMED")
+                  }
+                >
+                  Confirm Duplicate
+                </button>
+
+                <button
+                  className="admin-primary-btn"
+                  disabled={duplicateActionId === group.duplicate_group_id}
+                  onClick={() =>
+                    reviewDuplicateGroup(group.duplicate_group_id, "REJECTED")
+                  }
+                >
+                  Reject Duplicate
+                </button>
+              </div>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
+
+      {duplicatePagination && duplicatePagination.total_pages > 1 && (
+        <div className="admin-row-actions">
+          <button
+            className="admin-primary-btn"
+            disabled={duplicatePage <= 1 || duplicateLoading}
+            onClick={() => loadDuplicateGroups(duplicatePage - 1)}
+          >
+            Previous
+          </button>
+
+          <span>
+            Page {duplicatePagination.page} of {duplicatePagination.total_pages}
+          </span>
+
+          <button
+            className="admin-primary-btn"
+            disabled={
+              duplicatePage >= duplicatePagination.total_pages ||
+              duplicateLoading
+            }
+            onClick={() => loadDuplicateGroups(duplicatePage + 1)}
+          >
+            Next
+          </button>
+        </div>
+      )}
 
       <p className="admin-footnote">
-        These local values do not modify backend SLA policies.
+        Duplicate decisions are recorded through backend audit logs.
       </p>
     </section>
   );
@@ -730,11 +1191,7 @@ export default function AdminDashboard() {
 
       <div className="admin-settings-list">
         {[
-          [
-            "notifications",
-            "System Notifications",
-            "Notification preference.",
-          ],
+          ["notifications", "System Notifications", "Notification preference."],
           [
             "duplicateDetection",
             "Duplicate Detection",
@@ -758,9 +1215,7 @@ export default function AdminDashboard() {
             </div>
 
             <button
-              className={`admin-toggle ${
-                settings[key] ? "enabled" : ""
-              }`}
+              className={`admin-toggle ${settings[key] ? "enabled" : ""}`}
               onClick={() =>
                 setSettings((prev) => ({
                   ...prev,
@@ -791,7 +1246,9 @@ export default function AdminDashboard() {
           </div>
 
           <div>
-            <h2>Nagrik<span>AI</span></h2>
+            <h2>
+              Nagrik<span>AI</span>
+            </h2>
             <small>ADMIN PORTAL</small>
           </div>
 
@@ -821,6 +1278,15 @@ export default function AdminDashboard() {
                   setSearch("");
                   setCategorySearch("");
                   setShowForm(false);
+
+                  if (item.id === "duplicates") {
+                    void loadDuplicateGroups(1);
+                  }
+
+                  if (item.id === "sla") {
+                    void loadSLAData();
+                    void loadPredictiveAnalysis();
+                  }
                 }}
               >
                 <Icon size={19} /> {item.label}
@@ -913,9 +1379,7 @@ export default function AdminDashboard() {
 
           {loadingData ? (
             <section className="admin-panel">
-              <p className="admin-empty">
-                Loading admin dashboard data...
-              </p>
+              <p className="admin-empty">Loading admin dashboard data...</p>
             </section>
           ) : (
             <>
@@ -924,6 +1388,7 @@ export default function AdminDashboard() {
               {activePage === "departments" && renderDepartments()}
               {activePage === "categories" && renderCategories()}
               {activePage === "sla" && renderSLA()}
+              {activePage === "duplicates" && renderDuplicates()}
               {activePage === "settings" && renderSettings()}
             </>
           )}
@@ -1093,9 +1558,10 @@ function Stat({ icon: Icon, title, value, color }) {
 function Status({ value }) {
   const type = value.toLowerCase().replaceAll(" ", "-");
 
-  return (
-    <span className={`admin-status ${type}`}>
-      {value}
-    </span>
-  );
+  return <span className={`admin-status ${type}`}>{value}</span>;
 }
+
+
+
+
+
