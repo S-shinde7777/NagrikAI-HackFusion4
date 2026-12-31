@@ -29,6 +29,8 @@ NagrikAI is a full-stack, multi-agent grievance redressal platform with policy-a
 - **Role-Based Portals (`/login`, `/admin`, `/officer`):**
   - JWT + bcryptjs authentication with strict `ADMIN` and `OFFICER` role and department isolation.
 - **Observability:** Optional Langfuse + OpenTelemetry instrumentation (`@langfuse/otel`, `@langfuse/tracing`, `@opentelemetry/sdk-node`). Fails gracefully if Langfuse keys are not configured.
+Trace links:- 1.https://cloud.langfuse.com/project/cmy4cztk30asdad0eugma4g6p/traces/8268ab23eec44f06dd7b0d636c848ebe?observation=fc2734f6efb55a04
+2.https://cloud.langfuse.com/project/cmy4cztk30asdad0eugma4g6p/traces/8268ab23eec44f06dd7b0d636c848ebe?observation=5ab86228564e4327
 
 ---
 
