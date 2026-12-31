@@ -153,3 +153,7 @@ npm run lint
 - **External Credentials Required:** Live AI classification/intake/voice transcription requires a valid `GEMINI_API_KEY`, and database persistence requires `MONGODB_URI`. Langfuse observability is optional.
 - **No Real Secrets Included:** All `.env` files, API keys, passwords, and `node_modules` are excluded from the submission package.
 - **Synthetic Data Only:** All sample grievance records, departments, contacts, and mock webhooks are fictional HackFusion 4.0 datasets.
+
+
+
+Live Link:-https://nagrikai-frontend.onrender.com
